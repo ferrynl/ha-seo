@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ha_seo"))
 
 from audit import audit
 from fetcher import FetchError, Response, connect_request, normalize_url, public_address
+from search_console import SearchConsoleError
 from server import Handler, Store
 from site_audit import rule_matches, sitemap_entries, technical_audit
 
@@ -102,6 +103,57 @@ class AppTest(unittest.TestCase):
         status, created = request("/api/sites", site, headers)
         self.assertEqual(status, 201)
         self.assertEqual(request("/api/sites", site, headers)[0], 409)
+        site_id = created["id"]
+        gsc_path = "/api/search-console"
+        gsc_query = f"{gsc_path}?site_id={site_id}"
+        credentials = {"type": "authorized_user", "client_id": "test.apps.googleusercontent.com",
+                       "client_secret": "fixture-secret", "refresh_token": "fixture-refresh"}
+        account = {"action": "connect", "credentials": credentials}
+        self.assertEqual(request(gsc_path, account)[0], 403)
+
+        def google_fixture(host, path, *, token=None, data=None, json_body=None):
+            if host == "oauth2.googleapis.com":
+                self.assertEqual(data["scope"], "https://www.googleapis.com/auth/webmasters.readonly")
+                self.assertEqual(data["refresh_token"], "fixture-refresh")
+                return {"access_token": "fixture-access"}
+            self.assertEqual(token, "fixture-access")
+            if path == "/webmasters/v3/sites":
+                return {"siteEntry": [
+                    {"siteUrl": "sc-domain:example.com", "permissionLevel": "siteFullUser"},
+                    {"siteUrl": URL, "permissionLevel": "siteRestrictedUser"},
+                    {"siteUrl": "sc-domain:ample.com", "permissionLevel": "siteOwner"},
+                    {"siteUrl": URL + "blog/", "permissionLevel": "siteOwner"},
+                ]}
+            self.assertEqual(path, "/webmasters/v3/sites/sc-domain%3Aexample.com/searchAnalytics/query")
+            dimension = json_body["dimensions"]
+            self.assertEqual(json_body["dataState"], "final")
+            row = {"clicks": 10, "impressions": 100, "ctr": 0.1, "position": 3.5}
+            if dimension:
+                row["clicks"] = 4
+                row["keys"] = [{"query": "wc papier", "page": URL, "date": json_body["startDate"]}[dimension[0]]]
+            return {"rows": [row]}
+
+        with patch("search_console.request_google", google_fixture):
+            self.assertEqual(request(gsc_path, account, headers), (200, {"connected": True}))
+            self.assertEqual(request(gsc_query)[1], {"connected": True, "report": None})
+            status, received = request(gsc_path, {"action": "properties", "site_id": site_id}, headers)
+            self.assertEqual((status, received), (200, {"properties": [URL, "sc-domain:example.com"]}))
+            sync = {"action": "sync", "site_id": site_id, "property": "sc-domain:example.com", "days": 28}
+            self.assertEqual(request(gsc_path, {**sync, "property": "sc-domain:ample.com"}, headers)[0], 400)
+            status, result = request(gsc_path, sync, headers)
+            self.assertEqual(status, 200)
+        saved = result["report"]
+        self.assertEqual(saved["totals"]["clicks"], 10)
+        self.assertEqual(saved["queries"][0]["clicks"], 4)
+        self.assertEqual(saved["pages"][0]["label"], URL)
+        self.assertEqual(saved["daily"][0]["label"], saved["start"])
+        with patch("search_console.request_google", side_effect=SearchConsoleError("Tijdelijke fout")):
+            self.assertEqual(request(gsc_path, sync, headers)[0], 502)
+        self.assertEqual(request(gsc_query)[1], {"connected": True, "report": saved})
+        self.assertEqual(Store(database).get_search_console_report(site_id), saved)
+        self.assertEqual(request(gsc_path, {"action": "disconnect"}, headers)[0], 200)
+        self.assertEqual(request(gsc_query)[1], {"connected": False, "report": None})
+
         report = {"score": 100}
         with patch("server.run_audit", return_value=report):
             status, received = request("/api/audits", {"site_id": created["id"]}, headers)

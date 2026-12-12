@@ -4,7 +4,7 @@
 
 ## Uitgangspunt · 12 december
 
-0.3.0 Beta biedt sitebeheer, een technische audit tot 50 URL’s, prioriteiten en hersteladviezen, auditgeschiedenis, zoekwoord- en backlinkimports en de gedeelde Security Center-diagnose. De live datakoppelingen en het linkermenu staan hieronder ingepland.
+0.3.0 Beta biedt sitebeheer, een technische audit tot 50 URL’s, prioriteiten en hersteladviezen, auditgeschiedenis, zoekwoord- en backlinkimports en de gedeelde Security Center-diagnose. In 0.4.0 zijn het linkermenu en handmatige Search Console-synchronisatie toegevoegd. Een praktijkcheck met echte Google-data staat nog open.
 
 | Streefperiode | Werkpakket | Klaar wanneer |
 | --- | --- | --- |

@@ -75,8 +75,7 @@ function render() {
       selectedId = site.id;
       selectedReport = null;
       render();
-      if (byId("data-panel").hidden) refreshHistory().catch(showError);
-      else refreshData();
+      refreshSection();
       list.querySelector('[aria-pressed="true"]').focus();
     };
     const item = el("li", "");
@@ -299,6 +298,7 @@ async function refresh(preferredId = selectedId) {
   render();
   await refreshHistory();
   if (!byId("data-panel").hidden) refreshData();
+  if (!byId("search-console-panel").hidden) refreshSearchConsole();
 }
 
 form.onsubmit = async (event) => {
@@ -358,15 +358,48 @@ siteAuditButton.onclick = async () => {
   }
 };
 
+const sections = {
+  overview: "SEO-overzicht",
+  data: "Zoekwoorden & backlinks",
+  "search-console": "Google Search Console",
+  security: "Security Center",
+};
+
+function refreshSection() {
+  if (!byId("audit-panel").hidden) refreshHistory().catch(showError);
+  if (!byId("data-panel").hidden) refreshData();
+  if (!byId("search-console-panel").hidden) refreshSearchConsole();
+}
+
+const menuToggle = byId("menu-toggle");
+const sidebar = byId("app-sidebar");
+function toggleMenu(open) {
+  sidebar.classList.toggle("open", open);
+  menuToggle.setAttribute("aria-expanded", String(open));
+}
+menuToggle.onclick = () => toggleMenu(!sidebar.classList.contains("open"));
+sidebar.onkeydown = (event) => {
+  if (event.key === "Escape" && sidebar.classList.contains("open")) {
+    toggleMenu(false);
+    menuToggle.focus();
+  }
+};
+
 async function showSection(mode) {
   byId("overview").hidden = mode === "security";
   byId("security").hidden = mode !== "security";
   byId("audit-panel").hidden = mode !== "overview";
   byId("data-panel").hidden = mode !== "data";
-  for (const section of ["overview", "data", "security"]) {
-    byId(section + "-nav").setAttribute("aria-pressed", String(mode === section));
+  byId("search-console-panel").hidden = mode !== "search-console";
+  for (const section of Object.keys(sections)) {
+    const button = byId(section + "-nav");
+    if (mode === section) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
   }
-  if (mode === "data") refreshData();
+  toggleMenu(false);
+  byId("page-title").textContent = sections[mode];
+  byId("page-title").focus();
+  refreshSection();
   if (mode !== "security") return;
 
   const summary = byId("security-summary");
@@ -388,10 +421,7 @@ async function showSection(mode) {
   }
 }
 
-byId("overview-nav").onclick = () => {
-  showSection("overview");
-  refreshHistory().catch(showError);
-};
-byId("data-nav").onclick = () => showSection("data");
-byId("security-nav").onclick = () => showSection("security");
-refresh().catch((error) => notify(error.message, true));
+for (const section of Object.keys(sections)) {
+  byId(section + "-nav").onclick = () => showSection(section);
+}
+refresh().catch(showError);

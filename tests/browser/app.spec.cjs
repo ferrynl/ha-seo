@@ -1,5 +1,11 @@
 const {test, expect} = require("@playwright/test");
 
+async function openSection(page, name) {
+  const menu = page.getByRole("button", {name: "Menu", exact: true});
+  if (await menu.isVisible()) await menu.click();
+  await page.getByRole("navigation", {name: "Onderdelen"}).getByRole("button", {name, exact: true}).click();
+}
+
 test("site aanmaken en terugvinden na herladen", async ({page}, testInfo) => {
   await page.goto("/");
   const name = "Testwinkel " + testInfo.project.name;
@@ -37,7 +43,7 @@ test("site-audit uitvoeren, filteren en terugvinden in geschiedenis", async ({pa
 test("zoekwoorden en backlinks importeren en Security Center openen", async ({page}, testInfo) => {
   await page.goto("/");
   await page.getByRole("button", {name: /Voorbeeldwinkel/}).click();
-  await page.getByRole("button", {name: "Zoekwoorden & backlinks"}).click();
+  await openSection(page, "Zoekwoorden & backlinks");
 
   async function importCSV(name, csv) {
     await page.getByLabel("Bron", {exact: true}).fill(name);
@@ -57,9 +63,37 @@ test("zoekwoorden en backlinks importeren en Security Center openen", async ({pa
   await importCSV("Voorbeeldbron", "Source URL,Target URL,Anchor Text\nhttps://news.example.org/artikel,https://example.com/,Vergelijk\n");
   await expect(page.getByRole("cell", {name: "Vergelijk", exact: true})).toBeVisible();
 
-  await page.getByRole("button", {name: "Security Center", exact: true}).click();
+  await openSection(page, "Security Center");
   await expect(page.getByRole("link", {name: "Download diagnoserapport"})).toBeVisible();
   const result = await page.request.get("/api/security");
   expect(result.ok()).toBe(true);
   expect((await result.json()).app).toBe("HA SEO");
+});
+
+test("Search Console koppelen, ophalen en terugvinden na herladen", async ({page}) => {
+  await page.goto("/");
+  await openSection(page, "Google Search Console");
+  await page.getByLabel("OAuth JSON-bestand").setInputFiles({
+    name: "application_default_credentials.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({
+      type: "authorized_user", client_id: "fixture.apps.googleusercontent.com",
+      client_secret: "test-secret", refresh_token: "test-refresh-token",
+    })),
+  });
+  await page.getByRole("button", {name: "Account koppelen"}).click();
+  await page.getByRole("button", {name: "Properties laden"}).click();
+  await expect(page.getByLabel("Google-property")).toHaveValue("sc-domain:example.com");
+  await page.getByLabel("Periode", {exact: true}).selectOption("7");
+  await page.getByRole("button", {name: "Gegevens ophalen"}).click();
+  await expect(page.getByRole("cell", {name: "wc papier", exact: true})).toBeVisible();
+  await expect(page.getByRole("img", {name: /Klikken per dag/})).toBeVisible();
+  await page.getByRole("button", {name: "Pagina's", exact: true}).click();
+  await expect(page.getByRole("cell", {name: "https://example.com/", exact: true})).toBeVisible();
+
+  await page.reload();
+  await openSection(page, "Google Search Console");
+  await expect(page.getByRole("cell", {name: "wc papier", exact: true})).toBeVisible();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", {name: "Google-account ontkoppelen"}).click();
+  await expect(page.getByLabel("OAuth JSON-bestand")).toBeVisible();
 });

@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import search_console
 from audit_report import compare_findings
 from fetcher import normalize_url
 from security_center import export_report
@@ -22,9 +23,11 @@ from search_data import import_rows, present_snapshot
 from site_audit import DEFAULT_PAGE_LIMIT, PAGE_LIMITS
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.3.0"
-STATIC = {"/": "index.html", "/app.js": "app.js", "/search-data.js": "search-data.js", "/style.css": "style.css"}
+VERSION = "0.4.0"
+STATIC = {"/": "index.html", "/app.js": "app.js", "/search-data.js": "search-data.js", "/style.css": "style.css",
+          "/search-console.js": "search-console.js"}
 AUDIT_SLOT = threading.Lock()
+SEARCH_CONSOLE_SLOT = threading.Lock()
 SUPERVISOR_IP = "172.30.32.2"
 
 
@@ -57,6 +60,14 @@ class Store:
                 rows TEXT NOT NULL,
                 UNIQUE(site_id, kind, source, date)
             )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS search_console_account (
+                id INTEGER PRIMARY KEY CHECK(id = 1),
+                credentials TEXT NOT NULL
+            )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS search_console_reports (
+                site_id INTEGER PRIMARY KEY REFERENCES sites(id),
+                report TEXT NOT NULL
+            )""")
             existing = db.execute("""SELECT id, report FROM sites WHERE report IS NOT NULL AND NOT EXISTS (
                 SELECT 1 FROM audit_history WHERE site_id = sites.id AND kind = 'page'
             )""").fetchall()
@@ -87,6 +98,30 @@ class Store:
         with closing(self.connect()) as db:
             row = db.execute("SELECT url FROM sites WHERE id = ?", (site_id,)).fetchone()
             return row["url"] if row else None
+
+    def search_console_credentials(self):
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT credentials FROM search_console_account WHERE id = 1").fetchone()
+            return json.loads(row["credentials"]) if row else None
+
+    def set_search_console_credentials(self, credentials):
+        with closing(self.connect()) as db, db:
+            db.execute("DELETE FROM search_console_account")
+            if credentials:
+                db.execute("INSERT INTO search_console_account VALUES (1, ?)", (json.dumps(credentials),))
+            # Reports may belong to a different Google account after reconnecting.
+            db.execute("DELETE FROM search_console_reports")
+
+    def get_search_console_report(self, site_id):
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT report FROM search_console_reports WHERE site_id = ?", (site_id,)).fetchone()
+            return json.loads(row["report"]) if row else None
+
+    def save_search_console_report(self, site_id, report):
+        with closing(self.connect()) as db, db:
+            db.execute("""INSERT INTO search_console_reports VALUES (?, ?)
+                       ON CONFLICT(site_id) DO UPDATE SET report = excluded.report""",
+                       (site_id, json.dumps(report, ensure_ascii=False)))
 
     def save_snapshot(self, site_id, kind, source, day, rows):
         with closing(self.connect()) as db, db:
@@ -241,10 +276,24 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/data":
             query = parse_qs(location.query)
             self.get_snapshot(query)
+        elif path == "/api/search-console":
+            self.get_search_console(parse_qs(location.query))
         elif path == "/api/security":
             self.json(HTTPStatus.OK, self.security_report())
         else:
             self.json(HTTPStatus.NOT_FOUND, {"error": "Pagina niet gevonden."})
+
+    def get_search_console(self, query):
+        store = self.server.store
+        try:
+            site_id = int(query.get("site_id", ["0"])[0])
+            if not 0 <= site_id < 2**63:
+                raise ValueError
+        except ValueError:
+            self.json(HTTPStatus.BAD_REQUEST, {"error": "Selecteer een geldige site."})
+            return
+        self.json(HTTPStatus.OK, {"connected": store.search_console_credentials() is not None,
+                                  "report": store.get_search_console_report(site_id)})
 
     def get_history(self, query):
         try:
@@ -298,6 +347,8 @@ class Handler(BaseHTTPRequestHandler):
             data = self.read_payload(2 * 1024 * 1024) if path == "/api/data" else self.read_payload()
             if path == "/api/data":
                 self.create_snapshot(data)
+            elif path == "/api/search-console":
+                self.update_search_console(data)
             elif path == "/api/sites":
                 self.create_site(data)
             elif path == "/api/audits":
@@ -308,10 +359,59 @@ class Handler(BaseHTTPRequestHandler):
             self.json(HTTPStatus.BAD_REQUEST, {"error": "Ongeldige JSON."})
         except ValueError as error:
             self.json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        except search_console.SearchConsoleError as error:
+            self.json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
         except sqlite3.IntegrityError:
             self.json(HTTPStatus.CONFLICT, {"error": "Deze URL staat al in je sites."})
         except sqlite3.OperationalError:
             self.json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Opslag tijdelijk niet beschikbaar. Probeer opnieuw."})
+
+    def update_search_console(self, data):
+        action = data.get("action")
+        if action not in ("connect", "disconnect", "properties", "sync"):
+            raise ValueError("Kies een geldige Search Console-actie.")
+        if not SEARCH_CONSOLE_SLOT.acquire(blocking=False):
+            self.json(HTTPStatus.CONFLICT, {"error": "Er loopt al een Search Console-aanvraag. Probeer het zo opnieuw."})
+            return
+        try:
+            result = self.search_console_action(action, data)
+        finally:
+            SEARCH_CONSOLE_SLOT.release()
+        self.json(HTTPStatus.OK, result)
+
+    def search_console_action(self, action, data):
+        store = self.server.store
+        if action == "connect":
+            credentials = search_console.read_credentials(data.get("credentials"))
+            search_console.access_token(credentials)
+            store.set_search_console_credentials(credentials)
+            return {"connected": True}
+        if action == "disconnect":
+            store.set_search_console_credentials(None)
+            return {"connected": False}
+
+        site_id = data.get("site_id")
+        if type(site_id) is not int or not 1 <= site_id < 2**63:
+            raise ValueError("Kies een opgeslagen site.")
+        site_url = store.audit_url(site_id)
+        if site_url is None:
+            raise ValueError("Site niet gevonden.")
+        credentials = store.search_console_credentials()
+        if not credentials:
+            raise ValueError("Koppel eerst een Google-account.")
+        token = search_console.access_token(credentials)
+        properties = search_console.properties(token, site_url)
+        if action == "properties":
+            return {"properties": properties}
+
+        property_url, days = data.get("property"), data.get("days")
+        if property_url not in properties:
+            raise ValueError("Kies een toegankelijke Google-property die bij deze site past.")
+        if type(days) is not int or days not in search_console.PERIODS:
+            raise ValueError("Kies een periode van 7, 28 of 90 dagen.")
+        report = search_console.performance(token, property_url, days)
+        store.save_search_console_report(site_id, report)
+        return {"report": report}
 
     def create_snapshot(self, data):
         site_id, kind, source, day = (data.get(key) for key in ("site_id", "kind", "source", "date"))
