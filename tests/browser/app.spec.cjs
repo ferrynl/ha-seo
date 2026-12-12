@@ -8,18 +8,24 @@ async function openSection(page, name) {
 
 test("site aanmaken en terugvinden na herladen", async ({page}, testInfo) => {
   await page.goto("/");
+  await expect(page.getByText("Versie 0.4.1", {exact: true})).toBeVisible();
+  await openSection(page, "Instellingen");
   const name = "Testwinkel " + testInfo.project.name;
   await page.getByLabel("Naam", {exact: true}).fill(name);
   await page.getByLabel("Pagina-URL of domein").fill("https://" + testInfo.project.name + ".example.org/");
   await page.getByRole("button", {name: "Site opslaan"}).click();
   await expect(page.getByRole("status")).toHaveText("Site opgeslagen.");
   await page.reload();
-  await expect(page.getByRole("button", {name: new RegExp(name)})).toBeVisible();
+  const picker = page.getByLabel("Website", {exact: true});
+  await expect(picker.locator("option:checked")).toHaveText(name);
+  await expect(page.locator("#audit-url")).toHaveText("https://" + testInfo.project.name + ".example.org/");
+  await picker.selectOption({label: "Voorbeeldwinkel"});
+  await expect(page.locator("#audit-url")).toHaveText("https://example.com/");
 });
 
 test("site-audit uitvoeren, filteren en terugvinden in geschiedenis", async ({page}) => {
   await page.goto("/");
-  await page.getByRole("button", {name: /Voorbeeldwinkel/}).click();
+  await page.getByLabel("Website", {exact: true}).selectOption({label: "Voorbeeldwinkel"});
   await page.getByLabel("Crawllimiet").selectOption("12");
   const historyResponse = await page.request.get("/api/history?site_id=1");
   const previous = (await historyResponse.json()).history[0]?.id || 0;
@@ -42,7 +48,7 @@ test("site-audit uitvoeren, filteren en terugvinden in geschiedenis", async ({pa
 
 test("zoekwoorden en backlinks importeren en Security Center openen", async ({page}, testInfo) => {
   await page.goto("/");
-  await page.getByRole("button", {name: /Voorbeeldwinkel/}).click();
+  await page.getByLabel("Website", {exact: true}).selectOption({label: "Voorbeeldwinkel"});
   await openSection(page, "Zoekwoorden & backlinks");
 
   async function importCSV(name, csv) {
@@ -71,16 +77,18 @@ test("zoekwoorden en backlinks importeren en Security Center openen", async ({pa
 });
 
 test("Search Console koppelen, ophalen en terugvinden na herladen", async ({page}) => {
+  await page.route("https://accounts.google.com/gsi/client", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: "globalThis.google = {accounts: {oauth2: {initCodeClient: ({callback}) => ({requestCode: () => callback({code: 'fixture-code'})})}}};",
+  }));
   await page.goto("/");
+  await openSection(page, "Instellingen");
+  await page.getByLabel("Client-ID").fill("fixture.apps.googleusercontent.com");
+  await page.getByLabel("Clientgeheim").fill("test-secret");
+  await page.getByRole("button", {name: "Koppeling voorbereiden"}).click();
+  await page.getByRole("button", {name: "Inloggen bij Google"}).click();
+  await expect(page.getByText("Google-account gekoppeld met leestoegang.")).toBeVisible();
   await openSection(page, "Google Search Console");
-  await page.getByLabel("OAuth JSON-bestand").setInputFiles({
-    name: "application_default_credentials.json", mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify({
-      type: "authorized_user", client_id: "fixture.apps.googleusercontent.com",
-      client_secret: "test-secret", refresh_token: "test-refresh-token",
-    })),
-  });
-  await page.getByRole("button", {name: "Account koppelen"}).click();
   await page.getByRole("button", {name: "Properties laden"}).click();
   await expect(page.getByLabel("Google-property")).toHaveValue("sc-domain:example.com");
   await page.getByLabel("Periode", {exact: true}).selectOption("7");
@@ -93,7 +101,8 @@ test("Search Console koppelen, ophalen en terugvinden na herladen", async ({page
   await page.reload();
   await openSection(page, "Google Search Console");
   await expect(page.getByRole("cell", {name: "wc papier", exact: true})).toBeVisible();
+  await openSection(page, "Instellingen");
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", {name: "Google-account ontkoppelen"}).click();
-  await expect(page.getByLabel("OAuth JSON-bestand")).toBeVisible();
+  await expect(page.getByLabel("Client-ID")).toBeVisible();
 });

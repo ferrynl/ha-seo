@@ -18,15 +18,26 @@ class SearchConsoleError(Exception):
     pass
 
 
-def read_credentials(data):
-    fields = ("client_id", "client_secret", "refresh_token")
-    if (not isinstance(data, dict) or data.get("type") != "authorized_user"
-            or any(not isinstance(data.get(field), str) or not 1 <= len(data[field]) <= 2048
-                   for field in fields)):
-        raise ValueError("Kies het OAuth JSON-bestand dat Google Cloud CLI na autorisatie maakt.")
-    if not re.fullmatch(r"[a-zA-Z0-9._-]+\.apps\.googleusercontent\.com", data["client_id"]):
-        raise ValueError("Het bestand bevat geen geldig Google OAuth-client-ID.")
-    return {field: data[field] for field in fields}
+def oauth_client(data):
+    client_id, secret = data.get("client_id"), data.get("client_secret")
+    if not isinstance(client_id, str) or not re.fullmatch(r"[a-zA-Z0-9._-]{1,200}\.apps\.googleusercontent\.com", client_id):
+        raise ValueError("Vul het client-ID van je Google OAuth-webapp in.")
+    if not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z0-9_.~-]{1,512}", secret):
+        raise ValueError("Vul het clientgeheim van je Google OAuth-webapp in.")
+    return {"client_id": client_id, "client_secret": secret}
+
+
+def exchange_code(client, code, origin):
+    payload = request_google("oauth2.googleapis.com", "/token", data={
+        **client, "grant_type": "authorization_code", "code": code, "redirect_uri": origin,
+    })
+    scope = payload.get("scope")
+    if not isinstance(scope, str) or SCOPE not in scope.split():
+        raise SearchConsoleError("Geef Google leestoegang voor Search Console en probeer opnieuw.")
+    refresh_token = payload.get("refresh_token")
+    if not isinstance(refresh_token, str) or not 1 <= len(refresh_token) <= 2048:
+        raise SearchConsoleError("Google gaf geen permanent toegangstoken. Trek de app-toegang in je Google-account in en koppel opnieuw.")
+    return {**client, "refresh_token": refresh_token}
 
 
 def request_google(host, path, *, token=None, data=None, json_body=None):
@@ -44,7 +55,7 @@ def request_google(host, path, *, token=None, data=None, json_body=None):
         connection.request("POST" if data is not None else "GET", path, data, headers)
         response = connection.getresponse()
         if response.status in (400, 401) and host == "oauth2.googleapis.com":
-            raise SearchConsoleError("Google accepteert de OAuth-koppeling niet meer. Autoriseer opnieuw en upload het nieuwe bestand.")
+            raise SearchConsoleError("Google accepteert de OAuth-aanvraag niet. Controleer het client-ID, het clientgeheim en de ingestelde oorsprong of koppel opnieuw via Instellingen.")
         if response.status == 403:
             raise SearchConsoleError("Google weigert toegang. Controleer of de Search Console API aanstaat en je account toegang heeft tot de property.")
         if response.status == 429:

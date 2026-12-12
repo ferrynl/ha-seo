@@ -1,5 +1,11 @@
 # Wijzigingen
 
+## 0.4.1
+
+- Aparte instellingen voor websites en de Google Search Console-koppeling.
+- Google-autorisatie vanuit de browser met een OAuth-webclient.
+- Vaste websitekeuze bovenaan, navigatie in de stijl van Home Assistant en versienummer onder HA SEO.
+
 ## 0.4.0
 
 - Haal Google Search Console-gegevens per site op met alleen-lezen OAuth. Bekijk totalen, zoekopdrachten, pagina's en cijfers per dag.

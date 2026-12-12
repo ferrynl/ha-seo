@@ -35,6 +35,10 @@ def audit_fixture(url, kind="site", page_limit=25):
 
 def google_fixture(host, path, *, token=None, data=None, json_body=None):
     if host == "oauth2.googleapis.com":
+        if data["grant_type"] == "authorization_code":
+            assert data["code"] == "fixture-code"
+            assert data["redirect_uri"] == "http://127.0.0.1:8099"
+            return {"scope": "https://www.googleapis.com/auth/webmasters.readonly", "refresh_token": "test-refresh-token"}
         assert data["refresh_token"] == "test-refresh-token"
         return {"access_token": "fixture-token"}
     assert token == "fixture-token"

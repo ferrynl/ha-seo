@@ -7,7 +7,7 @@ HA SEO is een lokale SEO-app voor Home Assistant OS. Beheer openbare sites, voer
 1. Open in Home Assistant **Instellingen → Apps → App installeren → ⋮ → Repositories**.
 2. Voeg `https://github.com/ferrynl/ha-seo` toe.
 3. Installeer **HA SEO**, start de app en open de webinterface met een beheerderaccount.
-4. Voeg een site toe en kies **Pagina-audit** of **Site-audit**. Open **Auditgeschiedenis** om eerdere rapporten te bekijken.
+4. Voeg een site toe onder **Instellingen**, selecteer die bovenaan en kies **Pagina-audit** of **Site-audit**. Open **Auditgeschiedenis** om eerdere rapporten te bekijken.
 
 [Handleiding](ha_seo/DOCS.md) · [Roadmap](ROADMAP.md)
 

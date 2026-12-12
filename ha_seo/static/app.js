@@ -14,7 +14,12 @@ const securityLabels = {
 };
 
 let sites = [];
+const sitePicker = byId("active-site");
+const sitePreference = "ha-seo-active-site";
 let selectedId;
+let preferredSite;
+try { preferredSite = Number(localStorage.getItem(sitePreference)); } catch {}
+
 let auditRunning = false;
 let selectedReport = null;
 let runningSiteId = null;
@@ -63,26 +68,6 @@ function checkRow(title, status, detail = "") {
 }
 
 function render() {
-  const list = byId("site-list");
-  list.replaceChildren();
-  if (!sites.length) list.append(el("li", "Je hebt nog geen sites toegevoegd.", "muted"));
-  for (const site of sites) {
-    const button = el("button", "");
-    button.type = "button";
-    button.append(el("strong", site.name), el("span", new URL(site.url).hostname, "muted"));
-    button.setAttribute("aria-pressed", String(site.id === selectedId));
-    button.onclick = () => {
-      selectedId = site.id;
-      selectedReport = null;
-      render();
-      refreshSection();
-      list.querySelector('[aria-pressed="true"]').focus();
-    };
-    const item = el("li", "");
-    item.append(button);
-    list.append(item);
-  }
-
   const site = sites.find((item) => item.id === selectedId);
   auditButton.disabled = siteAuditButton.disabled = !site || auditRunning || site.id === runningSiteId;
   byId("audit-url").textContent = site?.url || "";
@@ -91,7 +76,12 @@ function render() {
   const report = selectedReport || site?.report;
   if (!report) {
     result.append(el("p", site ? "Voor deze pagina is nog geen audit uitgevoerd." :
-      "Voeg een site toe om de eerste pagina te controleren."));
+      "Voeg een site toe onder Instellingen om de eerste pagina te controleren."));
+    if (!site) {
+      const settings = el("button", "Instellingen openen", "text-button");
+      settings.onclick = () => showSection("settings");
+      result.append(settings);
+    }
     return;
   }
 
@@ -291,14 +281,42 @@ async function refreshHistory() {
 
 historySelect.onchange = () => refreshHistory().catch(showError);
 
-async function refresh(preferredId = selectedId) {
-  ({sites} = await api("sites"));
-  selectedId = sites.find((site) => site.id === preferredId)?.id ?? sites[0]?.id;
+function selectSite(id) {
+  selectedId = id;
   selectedReport = null;
+  clearTimeout(historyTimer);
+  historyGeneration++;
+  try {
+    if (id) localStorage.setItem(sitePreference, String(id));
+  } catch {}
+  sitePicker.value = id ? String(id) : "";
   render();
-  await refreshHistory();
-  if (!byId("data-panel").hidden) refreshData();
-  if (!byId("search-console-panel").hidden) refreshSearchConsole();
+  refreshSection();
+}
+
+sitePicker.onchange = () => selectSite(Number(sitePicker.value));
+
+async function refresh(preferredId = selectedId ?? preferredSite) {
+  ({sites} = await api("sites"));
+  sitePicker.replaceChildren();
+  const list = byId("site-list");
+  list.replaceChildren();
+  if (!sites.length) {
+    const empty = el("option", "Geen sites");
+    empty.value = "";
+    sitePicker.append(empty);
+    list.append(el("li", "Je hebt nog geen sites toegevoegd.", "muted"));
+  }
+  for (const site of sites) {
+    const option = el("option", site.name);
+    option.value = site.id;
+    sitePicker.append(option);
+    const item = el("li", "");
+    item.append(el("strong", site.name), el("span", site.url, "muted"));
+    list.append(item);
+  }
+  sitePicker.disabled = !sites.length;
+  selectSite(sites.find((site) => site.id === preferredId)?.id ?? sites[0]?.id);
 }
 
 form.onsubmit = async (event) => {
@@ -363,6 +381,7 @@ const sections = {
   data: "Zoekwoorden & backlinks",
   "search-console": "Google Search Console",
   security: "Security Center",
+  settings: "Instellingen",
 };
 
 function refreshSection() {
@@ -386,7 +405,8 @@ sidebar.onkeydown = (event) => {
 };
 
 async function showSection(mode) {
-  byId("overview").hidden = mode === "security";
+  byId("overview").hidden = mode === "security" || mode === "settings";
+  byId("settings").hidden = mode !== "settings";
   byId("security").hidden = mode !== "security";
   byId("audit-panel").hidden = mode !== "overview";
   byId("data-panel").hidden = mode !== "data";
@@ -397,9 +417,11 @@ async function showSection(mode) {
     else button.removeAttribute("aria-current");
   }
   toggleMenu(false);
+  notify("");
   byId("page-title").textContent = sections[mode];
   byId("page-title").focus();
   refreshSection();
+  if (mode === "settings") refreshGoogleSettings();
   if (mode !== "security") return;
 
   const summary = byId("security-summary");
@@ -424,4 +446,5 @@ async function showSection(mode) {
 for (const section of Object.keys(sections)) {
   byId(section + "-nav").onclick = () => showSection(section);
 }
+for (const link of document.querySelectorAll("[data-settings]")) link.onclick = () => showSection("settings");
 refresh().catch(showError);
