@@ -97,6 +97,7 @@ class AppTest(unittest.TestCase):
 
         headers = {"Content-Type": "application/json", "X-HA-SEO": "1"}
         self.assertIn(b"SEO-overzicht", request("/")[1])
+        self.assertIn(b"Versie 0.4.1", request("/")[1])
         site = {"name": "Voorbeeld", "url": URL}
         self.assertEqual(request("/api/sites", site)[0], 403)
         self.assertEqual(request("/api/sites", site, {**headers, "Sec-Fetch-Site": "cross-site"})[0], 403)
@@ -106,13 +107,24 @@ class AppTest(unittest.TestCase):
         site_id = created["id"]
         gsc_path = "/api/search-console"
         gsc_query = f"{gsc_path}?site_id={site_id}"
-        credentials = {"type": "authorized_user", "client_id": "test.apps.googleusercontent.com",
-                       "client_secret": "fixture-secret", "refresh_token": "fixture-refresh"}
-        account = {"action": "connect", "credentials": credentials}
+        origin = "https://ha.example.com"
+        oauth_headers = {**headers, "Origin": origin}
+        account = {"action": "prepare_oauth", "client_id": "test.apps.googleusercontent.com",
+                   "client_secret": "fixture-secret"}
         self.assertEqual(request(gsc_path, account)[0], 403)
+        self.assertEqual(request(gsc_path, account, headers)[0], 400)
+        status, pending = request(gsc_path, account, oauth_headers)
+        self.assertEqual(status, 200)
+        self.assertNotIn("fixture-secret", json.dumps(pending))
+        finish = {"action": "finish_oauth", "nonce": pending["nonce"], "code": "fixture-code"}
+        self.assertEqual(request(gsc_path, finish, {**headers, "Origin": "https://other.example.com"})[0], 400)
 
         def google_fixture(host, path, *, token=None, data=None, json_body=None):
             if host == "oauth2.googleapis.com":
+                if data["grant_type"] == "authorization_code":
+                    self.assertEqual(data["redirect_uri"], origin)
+                    self.assertEqual(data["code"], "fixture-code")
+                    return {"scope": pending["scope"], "refresh_token": "fixture-refresh"}
                 self.assertEqual(data["scope"], "https://www.googleapis.com/auth/webmasters.readonly")
                 self.assertEqual(data["refresh_token"], "fixture-refresh")
                 return {"access_token": "fixture-access"}
@@ -134,7 +146,8 @@ class AppTest(unittest.TestCase):
             return {"rows": [row]}
 
         with patch("search_console.request_google", google_fixture):
-            self.assertEqual(request(gsc_path, account, headers), (200, {"connected": True}))
+            self.assertEqual(request(gsc_path, finish, oauth_headers), (200, {"connected": True}))
+            self.assertEqual(request(gsc_path, finish, oauth_headers)[0], 400)
             self.assertEqual(request(gsc_query)[1], {"connected": True, "report": None})
             status, received = request(gsc_path, {"action": "properties", "site_id": site_id}, headers)
             self.assertEqual((status, received), (200, {"properties": [URL, "sc-domain:example.com"]}))

@@ -1,9 +1,7 @@
 "use strict";
 
 const gsc = {
-  connect: byId("gsc-connect"),
-  file: byId("gsc-file"),
-  disconnect: byId("gsc-disconnect"),
+  settingsLink: byId("gsc-settings-link"),
   controls: byId("gsc-controls"),
   properties: byId("gsc-properties"),
   sync: byId("gsc-sync"),
@@ -171,7 +169,7 @@ function gscStatus(message, error = false) {
 
 function setGscBusy(busy) {
   gscBusy = busy;
-  for (const button of byId("search-console-panel").querySelectorAll("form button, #gsc-properties, #gsc-disconnect")) {
+  for (const button of byId("search-console-panel").querySelectorAll("form button, #gsc-properties")) {
     button.disabled = busy;
   }
 }
@@ -180,16 +178,15 @@ async function refreshSearchConsole() {
   const generation = ++gscGeneration;
   const siteId = selectedId;
   byId("gsc-site").textContent = sites.find((site) => site.id === siteId)?.url || "";
-  gsc.sync.hidden = gsc.controls.hidden = gsc.connect.hidden = gsc.disconnect.hidden = true;
+  gsc.sync.hidden = gsc.controls.hidden = gsc.settingsLink.hidden = true;
   renderGscReport(null);
   gscStatus("Rapport laden.");
   try {
     const {connected, report} = await api("search-console?site_id=" + (siteId || 0));
     if (generation !== gscGeneration) return;
-    gsc.connect.hidden = connected;
-    gsc.disconnect.hidden = !connected;
+    gsc.settingsLink.hidden = connected;
     gsc.controls.hidden = !connected || !siteId;
-    gscStatus(connected && !siteId ? "Voeg eerst een site toe." : "");
+    gscStatus(connected && !siteId ? "Voeg eerst een site toe onder Instellingen." : "");
     gsc.days.value = String(report?.days || 28);
     renderGscReport(report);
   } catch (error) {
@@ -204,36 +201,13 @@ async function gscAction(action, data, message, done) {
   gscStatus(message);
   try {
     const result = await api("search-console", {action, ...data});
-    if (action === "connect" || action === "disconnect") await refreshSearchConsole();
-    else if (generation === gscGeneration) done(result);
+    if (generation === gscGeneration) done(result);
   } catch (error) {
     if (generation === gscGeneration) gscStatus(error.message, true);
   } finally {
     setGscBusy(false);
   }
 }
-
-gsc.connect.onsubmit = async (event) => {
-  event.preventDefault();
-  const file = gsc.file.files[0];
-  if (!file || file.size > 4096) {
-    gscStatus("Kies een OAuth JSON-bestand van maximaal 4 KiB.", true);
-    return;
-  }
-  try {
-    const credentials = JSON.parse(await file.text());
-    gsc.file.value = "";
-    await gscAction("connect", {credentials}, "Verbinding met Google controleren.");
-  } catch {
-    gscStatus("Het bestand bevat geen geldige JSON.", true);
-  }
-};
-
-gsc.disconnect.onclick = () => {
-  if (window.confirm("Dit verwijdert de Google-koppeling en de opgeslagen Search Console-rapporten uit HA SEO. Doorgaan?")) {
-    gscAction("disconnect", {}, "Google-account ontkoppelen.");
-  }
-};
 
 gsc.properties.onclick = () => gscAction("properties", {site_id: selectedId}, "Properties laden.", ({properties}) => {
   gsc.property.replaceChildren();

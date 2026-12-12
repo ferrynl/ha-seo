@@ -1,6 +1,6 @@
 # HA SEO
 
-Voeg per site een naam en een openbaar domein of een volledige pagina-URL toe. Een domein zonder schema wordt als HTTPS opgeslagen. Selecteer de site en kies **Pagina-audit** of **Site-audit**. De score is het percentage geslaagde controles op de gekozen pagina. Een onbereikbare pagina krijgt geen score.
+Open **Instellingen → Mijn sites** en voeg per site een naam en een openbaar domein of een volledige pagina-URL toe. Een domein zonder schema wordt als HTTPS opgeslagen. Selecteer de site bovenaan, open **Audits** en kies **Pagina-audit** of **Site-audit**. De score is het percentage geslaagde controles op de gekozen pagina. Een onbereikbare pagina krijgt geen score.
 
 De eerste audit controleert HTTP-status, redirects, HTTPS, titel, meta description, H1, canonical, noindex-instructies, taal en alt-attributen. De audit telt unieke links per hostnaam, vraagt robots.txt op en telt de gedeclareerde sitemap-URL’s. De controle gebruikt opgehaalde HTML en voert geen JavaScript uit.
 
@@ -27,21 +27,14 @@ Open **Zoekwoorden & backlinks**, kies een site en importeer een CSV-bestand van
 ## Google Search Console
 
 1. Schakel in je Google Cloud-project de [Search Console API](https://console.cloud.google.com/apis/library/searchconsole.googleapis.com) in.
-2. Stel Google Auth Platform in. Voeg je Google-account toe als testgebruiker als je OAuth-app op **Testen** staat en maak een OAuth-client van het type **Desktop-app**. Download het clientbestand als `clientid.json`.
-3. Voer op je eigen computer met de Google Cloud CLI dit commando uit en selecteer het Google-account dat de property kan bekijken.
-
-   ```sh
-   gcloud auth application-default login --client-id-file=clientid.json --scopes=https://www.googleapis.com/auth/webmasters.readonly
-   ```
-
-   Dit schrijft het lokale ADC-bestand van de actieve gcloud-configuratie opnieuw. Gebruik zo nodig een aparte gcloud-configuratiemap via `CLOUDSDK_CONFIG`. Bij het externe publicatietype **Testen** verloopt de autorisatie doorgaans na zeven dagen.
-
-4. Open **Google Search Console** in het linkermenu van HA SEO en upload `application_default_credentials.json`. Standaard staat dit onder `%APPDATA%\gcloud` op Windows en `~/.config/gcloud` op macOS en Linux.
-5. Kies een opgeslagen site, laad de bijpassende properties en haal gegevens voor de laatste 7, 28 of 90 rapportdagen op. Zowel domeinproperties als URL-prefixproperties worden ondersteund.
+2. Open **Instellingen → Google Search Console** in HA SEO. Maak in Google Auth Platform een OAuth-client van het type **Webapplicatie** en voeg de oorsprong uit HA SEO toe onder **Geautoriseerde JavaScript-oorsprongen**. Open Home Assistant via het bijbehorende HTTPS-domein.
+3. Voeg je Google-account toe als testgebruiker als je OAuth-app op **Testen** staat. Bij externe apps verloopt die testtoegang doorgaans na zeven dagen.
+4. Vul het client-ID en clientgeheim in HA SEO in. Klik op **Koppeling voorbereiden** en daarna op **Inloggen bij Google**. Geef leestoegang met het Google-account dat de property kan bekijken. Eerdere geldige koppelingen blijven bij een upgrade werken.
+5. Ga naar **Google Search Console** in het menu, kies een website in de bovenbalk, laad de bijpassende properties en haal gegevens voor de laatste 7, 28 of 90 rapportdagen op. Zowel domeinproperties als URL-prefixproperties worden ondersteund.
 
 Het rapport bevat Google-webzoekresultaten met klikken, vertoningen, CTR en gemiddelde positie. Kies in de grafiek een meting om het verloop per dag te bekijken. De totalen komen rechtstreeks uit een afzonderlijke Google-aanvraag. De zoekopdrachten en pagina's tonen elk maximaal 500 rijen. Google kan geanonimiseerde zoekopdrachten weglaten en de laatste dagen ontbreken zolang Google de data verwerkt.
 
-HA SEO bewaart het laatst geslaagde rapport per site en het OAuth-bestand in de lokale appdatabase. Behandel appback-ups als vertrouwelijk. Ontkoppelen verwijdert de gegevens van de Google-module uit HA SEO. Wil je ook het token bij de bron intrekken, verwijder dan de toegang via [je Google-account](https://myaccount.google.com/connections).
+HA SEO bewaart het laatst geslaagde rapport per site en de OAuth-gegevens in de lokale appdatabase. Behandel appback-ups als vertrouwelijk. Ontkoppelen verwijdert de gegevens van de Google-module uit HA SEO. Wil je ook het token bij de bron intrekken, verwijder dan de toegang via [je Google-account](https://myaccount.google.com/connections).
 
 ## Security Center
 

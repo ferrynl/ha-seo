@@ -3,11 +3,14 @@ import argparse
 import json
 import mimetypes
 import os
+import re
+import secrets
 import sqlite3
 import stat
 import subprocess
 import sys
 import threading
+import time
 from contextlib import closing
 from datetime import date, datetime, timezone
 from http import HTTPStatus
@@ -23,9 +26,9 @@ from search_data import import_rows, present_snapshot
 from site_audit import DEFAULT_PAGE_LIMIT, PAGE_LIMITS
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 STATIC = {"/": "index.html", "/app.js": "app.js", "/search-data.js": "search-data.js", "/style.css": "style.css",
-          "/search-console.js": "search-console.js"}
+          "/search-console.js": "search-console.js", "/settings.js": "settings.js"}
 AUDIT_SLOT = threading.Lock()
 SEARCH_CONSOLE_SLOT = threading.Lock()
 SUPERVISOR_IP = "172.30.32.2"
@@ -237,16 +240,19 @@ class Handler(BaseHTTPRequestHandler):
         # Ingress paths may contain session-specific identifiers.
         return
 
-    def send_body(self, status, content, mime):
+    def send_body(self, status, content, mime, *, app_page=False):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy",
-                         "default-src 'self'; base-uri 'none'; form-action 'none'; "
-                         "object-src 'none'; frame-ancestors 'self'")
+        self.send_header("Referrer-Policy", "strict-origin" if app_page else "no-referrer")
+        csp = "default-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'self'"
+        if app_page:
+            google_gsi = "https://accounts.google.com/gsi/"
+            csp += (f"; script-src 'self' {google_gsi}client; connect-src 'self' {google_gsi}"
+                    f"; frame-src {google_gsi}; style-src 'self' {google_gsi}style")
+        self.send_header("Content-Security-Policy", csp)
         self.end_headers()
         self.wfile.write(content)
 
@@ -268,7 +274,10 @@ class Handler(BaseHTTPRequestHandler):
         if path in STATIC:
             file = ROOT / "static" / STATIC[path]
             mime = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
-            self.send_body(HTTPStatus.OK, file.read_bytes(), mime + "; charset=utf-8")
+            content = file.read_bytes()
+            if path == "/":
+                content = content.replace(b"{{version}}", VERSION.encode("ascii"))
+            self.send_body(HTTPStatus.OK, content, mime + "; charset=utf-8", app_page=path == "/")
         elif path == "/api/sites":
             self.json(HTTPStatus.OK, {"sites": self.server.store.sites()})
         elif path == "/api/history":
@@ -368,7 +377,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def update_search_console(self, data):
         action = data.get("action")
-        if action not in ("connect", "disconnect", "properties", "sync"):
+        if action not in ("prepare_oauth", "finish_oauth", "disconnect", "properties", "sync"):
             raise ValueError("Kies een geldige Search Console-actie.")
         if not SEARCH_CONSOLE_SLOT.acquire(blocking=False):
             self.json(HTTPStatus.CONFLICT, {"error": "Er loopt al een Search Console-aanvraag. Probeer het zo opnieuw."})
@@ -381,12 +390,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def search_console_action(self, action, data):
         store = self.server.store
-        if action == "connect":
-            credentials = search_console.read_credentials(data.get("credentials"))
-            search_console.access_token(credentials)
-            store.set_search_console_credentials(credentials)
-            return {"connected": True}
+        if action in ("prepare_oauth", "finish_oauth"):
+            return self.search_console_oauth(action, data)
         if action == "disconnect":
+            self.server.pending_oauth = None
             store.set_search_console_credentials(None)
             return {"connected": False}
 
@@ -412,6 +419,31 @@ class Handler(BaseHTTPRequestHandler):
         report = search_console.performance(token, property_url, days)
         store.save_search_console_report(site_id, report)
         return {"report": report}
+
+    def search_console_oauth(self, action, data):
+        origin = self.headers.get("Origin", "")
+        if not re.fullmatch(r"(?:https://[a-zA-Z0-9.-]+|http://(?:localhost|127\.0\.0\.1))(?::[0-9]{1,5})?", origin):
+            raise ValueError("Open Home Assistant via het HTTPS-adres dat je bij Google hebt ingesteld.")
+        if action == "prepare_oauth":
+            client = search_console.oauth_client(data)
+            nonce = secrets.token_urlsafe(32)
+            self.server.pending_oauth = (origin, nonce, time.monotonic() + 600, client)
+            return {"nonce": nonce, "scope": search_console.SCOPE}
+
+        pending = getattr(self.server, "pending_oauth", None)
+        if pending is not None and time.monotonic() > pending[2]:
+            self.server.pending_oauth = pending = None
+        nonce, code = data.get("nonce"), data.get("code")
+        if (pending is None or origin != pending[0]
+                or not isinstance(nonce, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", nonce)
+                or not secrets.compare_digest(nonce, pending[1])):
+            raise ValueError("De Google-aanmelding is verlopen. Start de koppeling opnieuw.")
+        if not isinstance(code, str) or not 1 <= len(code) <= 4096:
+            raise ValueError("Google heeft geen geldige aanmeldcode teruggegeven.")
+        self.server.pending_oauth = None
+        credentials = search_console.exchange_code(pending[3], code, origin)
+        self.server.store.set_search_console_credentials(credentials)
+        return {"connected": True}
 
     def create_snapshot(self, data):
         site_id, kind, source, day = (data.get(key) for key in ("site_id", "kind", "source", "date"))
