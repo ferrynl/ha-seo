@@ -7,21 +7,24 @@
   <link rel="stylesheet" href="./style.css">
   <script defer src="./app.js"></script>
   <script defer src="./search-data.js"></script>
+  <script defer src="./search-console.js"></script>
 </head>
 <body>
+  <header class="app-bar">
+    <button id="menu-toggle" class="menu-toggle" type="button" aria-controls="app-sidebar"
+      aria-expanded="false" aria-label="Menu"><span aria-hidden="true"></span></button>
+    <strong>HA SEO</strong>
+  </header>
+  <aside id="app-sidebar" class="app-sidebar">
+    <nav aria-label="Onderdelen">
+      <button id="overview-nav" type="button" aria-current="page">Sites &amp; audits</button>
+      <button id="data-nav" type="button">Zoekwoorden &amp; backlinks</button>
+      <button id="search-console-nav" type="button">Google Search Console</button>
+      <button id="security-nav" type="button">Security Center</button>
+    </nav>
+  </aside>
   <main>
-    <header class="masthead">
-      <div>
-        <div class="brand">HA SEO <span class="badge">Beta</span></div>
-        <h1>SEO-overzicht</h1>
-      </div>
-      <nav aria-label="Onderdelen">
-        <button id="overview-nav" type="button" aria-pressed="true">Sites &amp; audits</button>
-        <button id="data-nav" type="button" aria-pressed="false">Zoekwoorden &amp; backlinks</button>
-        <button id="security-nav" type="button" aria-pressed="false">Security Center</button>
-      </nav>
-    </header>
-
+    <h1 id="page-title" tabindex="-1">SEO-overzicht</h1>
     <div id="notice" role="status" aria-live="polite"></div>
 
     <div id="overview" class="workspace">
@@ -81,6 +84,43 @@
             <button type="submit" class="primary">Importeer gegevens</button>
           </form>
         </details>
+      </section>
+      <section id="search-console-panel" class="panel" aria-labelledby="gsc-heading" hidden>
+        <div class="audit-header">
+          <div>
+            <h2 id="gsc-heading">Zoekprestaties</h2>
+            <p id="gsc-site" class="muted"></p>
+          </div>
+          <button id="gsc-disconnect" type="button" hidden>Google-account ontkoppelen</button>
+        </div>
+        <form id="gsc-connect" class="audit-section" hidden>
+          <h3>Google-account koppelen</h3>
+          <details>
+            <summary>OAuth-bestand maken</summary>
+            <ol>
+              <li>Schakel in Google Cloud de Search Console API in.</li>
+              <li>Maak een OAuth-client van het type Desktop-app en download het clientbestand.</li>
+              <li>Voer met Google Cloud CLI dit commando uit en geef leestoegang met het Google-account dat de property kan bekijken.</li>
+            </ol>
+            <pre>gcloud auth application-default login --client-id-file=clientid.json --scopes=https://www.googleapis.com/auth/webmasters.readonly</pre>
+            <p class="muted">Vervang <code>clientid.json</code> door de naam van het clientbestand. Dit commando vernieuwt het OAuth-bestand in je actieve gcloud-configuratie. Upload daarna <code>application_default_credentials.json</code>. Op Windows staat dit in <code>%APPDATA%&#92;gcloud</code> en op macOS en Linux in <code>~/.config/gcloud</code>.</p>
+          </details>
+          <label for="gsc-file">OAuth JSON-bestand</label>
+          <input id="gsc-file" type="file" accept=".json,application/json" required>
+          <button type="submit" class="primary">Account koppelen</button>
+        </form>
+        <div id="gsc-controls" class="audit-section" hidden>
+          <button id="gsc-properties" type="button">Properties laden</button>
+          <form id="gsc-sync" class="audit-section" hidden>
+            <label for="gsc-property">Google-property</label>
+            <select id="gsc-property" required></select>
+            <label for="gsc-days">Periode</label>
+            <select id="gsc-days"><option value="7">7 dagen</option><option value="28" selected>28 dagen</option><option value="90">90 dagen</option></select>
+            <button type="submit" class="primary">Gegevens ophalen</button>
+          </form>
+        </div>
+        <p id="gsc-status" class="muted" role="status"></p>
+        <div id="gsc-result"></div>
       </section>
     </div>
 

@@ -24,6 +24,25 @@ Open **Zoekwoorden & backlinks**, kies een site en importeer een CSV-bestand van
 - **Backlinks** accepteert Source URL en Target URL, optioneel Anchor Text. Doel-URL’s horen bij de gekozen site. Links worden lokaal geteld per bron- en doel-URL. De tab toont verwijzende hosts, ankerteksten en welke links erbij komen of ontbreken in de volgende export.
 - Vul een einddatum en een consistente bronnaam in. Gebruik voor vergelijkingen dezelfde filters en perioden. Ontbreken in een volgende export bewijst niet dat een backlink verdwenen is. De app vergelijkt met de vorige export van dezelfde bron en bewaart de tien recentste exports per site en rapport.
 
+## Google Search Console
+
+1. Schakel in je Google Cloud-project de [Search Console API](https://console.cloud.google.com/apis/library/searchconsole.googleapis.com) in.
+2. Stel Google Auth Platform in. Voeg je Google-account toe als testgebruiker als je OAuth-app op **Testen** staat en maak een OAuth-client van het type **Desktop-app**. Download het clientbestand als `clientid.json`.
+3. Voer op je eigen computer met de Google Cloud CLI dit commando uit en selecteer het Google-account dat de property kan bekijken.
+
+   ```sh
+   gcloud auth application-default login --client-id-file=clientid.json --scopes=https://www.googleapis.com/auth/webmasters.readonly
+   ```
+
+   Dit schrijft het lokale ADC-bestand van de actieve gcloud-configuratie opnieuw. Gebruik zo nodig een aparte gcloud-configuratiemap via `CLOUDSDK_CONFIG`. Bij het externe publicatietype **Testen** verloopt de autorisatie doorgaans na zeven dagen.
+
+4. Open **Google Search Console** in het linkermenu van HA SEO en upload `application_default_credentials.json`. Standaard staat dit onder `%APPDATA%\gcloud` op Windows en `~/.config/gcloud` op macOS en Linux.
+5. Kies een opgeslagen site, laad de bijpassende properties en haal gegevens voor de laatste 7, 28 of 90 rapportdagen op. Zowel domeinproperties als URL-prefixproperties worden ondersteund.
+
+Het rapport bevat Google-webzoekresultaten met klikken, vertoningen, CTR en gemiddelde positie. Kies in de grafiek een meting om het verloop per dag te bekijken. De totalen komen rechtstreeks uit een afzonderlijke Google-aanvraag. De zoekopdrachten en pagina's tonen elk maximaal 500 rijen. Google kan geanonimiseerde zoekopdrachten weglaten en de laatste dagen ontbreken zolang Google de data verwerkt.
+
+HA SEO bewaart het laatst geslaagde rapport per site en het OAuth-bestand in de lokale appdatabase. Behandel appback-ups als vertrouwelijk. Ontkoppelen verwijdert de gegevens van de Google-module uit HA SEO. Wil je ook het token bij de bron intrekken, verwijder dan de toegang via [je Google-account](https://myaccount.google.com/connections).
+
 ## Security Center
 
 De app gebruikt de gedeelde Python-core van [Security Center](https://github.com/ferrynl/Security-Center/tree/9f8a30a584a871fce07c5b11c843a3583c7600aa) onder MIT-licentie. Die versie is vastgelegd in de app, zodat er tijdens het starten geen code wordt gedownload. Het diagnosepaneel controleert de Ingress-configuratie, toegang buiten Ingress, wijzigingsverzoeken en databasebestandsrechten. Het JSON-exportbestand bevat alleen de beveiligingsdiagnose. Er is in deze versie geen bron aangesloten voor CVE-scanresultaten.

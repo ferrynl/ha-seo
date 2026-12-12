@@ -1,6 +1,6 @@
 # HA SEO
 
-HA SEO is een lokale SEO-app voor Home Assistant OS. In 0.3.0 Beta kun je openbare sites lokaal beheren, één pagina controleren of een technische site-audit starten. Zoekwoord- en backlinkrapporten kun je uit CSV importeren.
+HA SEO is een lokale SEO-app voor Home Assistant OS. Beheer openbare sites, voer pagina- en site-audits uit en bekijk je Google Search Console-gegevens. Zoekwoord- en backlinkrapporten kun je ook uit CSV importeren.
 
 ## Installatie
 

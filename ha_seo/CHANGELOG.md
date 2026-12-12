@@ -1,5 +1,10 @@
 # Wijzigingen
 
+## 0.4.0
+
+- Haal Google Search Console-gegevens per site op met alleen-lezen OAuth. Bekijk totalen, zoekopdrachten, pagina's en cijfers per dag.
+- Het hoofdmenu staat links en is op kleine schermen uitklapbaar.
+
 ## 0.3.0
 
 - Site-audits voor 12, 25 of 50 URL’s met gegroepeerde en filterbare bevindingen, hersteladviezen, klikdiepte en vergelijking met een eerdere audit.

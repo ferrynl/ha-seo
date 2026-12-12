@@ -54,6 +54,7 @@ jobs:
         run: |
           node --check ha_seo/static/app.js
           node --check ha_seo/static/search-data.js
+          node --check ha_seo/static/search-console.js
       - name: Installeer Playwright en Chromium
         run: |
           npm install --prefix "$RUNNER_TEMP/ha-seo-playwright" --ignore-scripts --no-audit --no-fund @playwright/test@1.66.0

@@ -33,11 +33,26 @@ def audit_fixture(url, kind="site", page_limit=25):
     return technical_audit(url, request_fixture, page_limit=page_limit)
 
 
+def google_fixture(host, path, *, token=None, data=None, json_body=None):
+    if host == "oauth2.googleapis.com":
+        assert data["refresh_token"] == "test-refresh-token"
+        return {"access_token": "fixture-token"}
+    assert token == "fixture-token"
+    if path == "/webmasters/v3/sites":
+        return {"siteEntry": [{"siteUrl": "sc-domain:example.com", "permissionLevel": "siteFullUser"}]}
+    assert path == "/webmasters/v3/sites/sc-domain%3Aexample.com/searchAnalytics/query"
+    dimension = json_body["dimensions"]
+    row = {"clicks": 10, "impressions": 100, "ctr": 0.1, "position": 3.5}
+    if dimension:
+        row["keys"] = [{"query": "wc papier", "page": URL, "date": json_body["startDate"]}[dimension[0]]]
+    return {"rows": [row]}
+
+
 def main():
     with tempfile.TemporaryDirectory() as directory:
         store = Store(Path(directory) / "sites.db")
         store.add("Voorbeeldwinkel", URL)
-        with patch("server.run_audit", audit_fixture):
+        with patch("server.run_audit", audit_fixture), patch("search_console.request_google", google_fixture):
             with Server(("127.0.0.1", 8099), store, "127.0.0.1", True) as server:
                 server.serve_forever()
 
