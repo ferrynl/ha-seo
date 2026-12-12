@@ -10,8 +10,23 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      HA_SEO_HTTP_TEST: '1'
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s tests -v
-      - run: node --check ha_seo/static/app.js
+      - run: |
+          node --check ha_seo/static/app.js
+          node --check ha_seo/static/search-data.js
       - run: docker build --tag ha-seo:ci ha_seo
+      - name: Controleer of de app in Docker start
+        run: |
+          docker run -d --name ha-seo-smoke ha-seo:ci python server.py --dev
+          trap 'docker logs ha-seo-smoke; docker rm -f ha-seo-smoke' EXIT
+          for attempt in 1 2 3 4 5; do
+            if docker exec ha-seo-smoke python -c 'from urllib.request import urlopen; import json; assert json.load(urlopen("http://127.0.0.1:8099/api/sites", timeout=2)) == {"sites": []}'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1

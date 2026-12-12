@@ -17,7 +17,8 @@ from site_audit import rule_matches, sitemap_entries, technical_audit
 
 URL = "https://example.com/"
 HTML = b"""<!doctype html><html lang="nl"><head><title>Voorbeeld</title>
-<meta name="description" content="Beschrijving"><link rel="canonical" href="/">
+<meta name="description" content="Beschrijving"><meta name="viewport" content="width=device-width">
+<link rel="canonical" href="/">
 </head><body><h1>Voorbeeldsite</h1><a href="/blog">Blog</a>
 <a href="https://example.org/">Extern</a><img src="logo.png" alt=""></body></html>"""
 
@@ -119,6 +120,13 @@ class AppTest(unittest.TestCase):
         _, history = request(f'/api/history?site_id={created["id"]}')
         self.assertEqual([item["kind"] for item in history["history"]], ["site", "page"])
         self.assertEqual(Store(database).sites()[0]["report"], report)
+        data = {"site_id": created["id"], "kind": "keywords", "source": "Search Console", "date": "2026-12-12",
+                "csv": "Top queries,Clicks,Impressions,Position\nwc papier,10,200,7.2\n"}
+        self.assertEqual(request("/api/data", data)[0], 403)
+        self.assertEqual(request("/api/data", {**data, "date": "2026-02-31"}, headers)[0], 400)
+        self.assertEqual(request("/api/data", data, headers)[0], 201)
+        _, imported = request('/api/data?site_id=1&kind=keywords')
+        self.assertEqual(imported["snapshot"]["rows"][0]["position"], 7.2)
         _, security = request("/api/security")
         self.assertEqual(security["app"], "HA SEO")
         self.assertIsNone(security["cves"])

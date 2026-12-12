@@ -41,6 +41,11 @@ class Page(HTMLParser):
         self.canonicals = []
         self.robots = []
         self.links = []
+        self.resources = []
+        self.alternates = []
+        self.structured_scripts = []
+        self.structured_open = False
+        self.viewport = False
         self.lang = ""
         self.base = ""
         self.images = 0
@@ -51,11 +56,16 @@ class Page(HTMLParser):
         self.inert = []
 
     def handle_starttag(self, tag, attributes):
+        attrs = {key: value or "" for key, value in attributes}
+        if not self.inert and tag in {"img", "script", "iframe", "audio", "video", "source"} and attrs.get("src"):
+            self.resources.append(attrs["src"])
         if tag in {"template", "script", "style"}:
+            if not self.inert and tag == "script" and attrs.get("type", "").lower() == "application/ld+json":
+                self.structured_scripts.append([])
+                self.structured_open = True
             self.inert.append(tag)
         if self.inert:
             return
-        attrs = {key: value or "" for key, value in attributes}
         if tag == "body":
             self.in_body = True
         elif tag == "html":
@@ -70,12 +80,21 @@ class Page(HTMLParser):
             content = attrs.get("content", "")
             if name == "description":
                 self.description.append(clean(content))
+            elif name == "viewport":
+                self.viewport |= bool(content.strip())
             elif name in {"robots", "googlebot"}:
                 self.robots.append(content)
         elif tag == "base" and not self.in_body and not self.base:
             self.base = attrs.get("href", "")
-        elif tag == "link" and not self.in_body and "canonical" in attrs.get("rel", "").lower().split():
-            self.canonicals.append(attrs.get("href", ""))
+        elif tag == "link" and not self.in_body:
+            relations = attrs.get("rel", "").lower().split()
+            href = attrs.get("href", "")
+            if "canonical" in relations:
+                self.canonicals.append(href)
+            if "alternate" in relations and attrs.get("hreflang"):
+                self.alternates.append((attrs["hreflang"].strip().lower(), href))
+            if "stylesheet" in relations and href:
+                self.resources.append(href)
         elif tag == "a" and attrs.get("href"):
             self.links.append(attrs["href"])
         elif tag == "img":
@@ -86,6 +105,8 @@ class Page(HTMLParser):
         if self.inert:
             if tag == self.inert[-1]:
                 self.inert.pop()
+                if tag == "script":
+                    self.structured_open = False
             return
         if tag == "title":
             self.title_open = False
@@ -97,6 +118,8 @@ class Page(HTMLParser):
         self.handle_endtag(tag)
 
     def handle_data(self, data):
+        if self.structured_open:
+            self.structured_scripts[-1].append(data)
         if self.inert:
             return
         if self.title_open:
@@ -116,6 +139,43 @@ def absolute_http(base, link):
     except ValueError:
         pass
     return None
+
+
+def add_extended_checks(page, response, base, title, description, add):
+    if len(title) > 65:
+        add("title_length", "Lange paginatitel", "warning", f"{len(title)} tekens. Zoekresultaten kunnen lange titels inkorten.")
+    if len(description) > 160:
+        add("description_length", "Lange meta description", "warning",
+            f"{len(description)} tekens. Zoekresultaten kunnen een korter fragment tonen.")
+    if not page.viewport:
+        add("viewport", "Viewport", "warning", "Geen viewport-meta-tag aangetroffen.")
+    mixed = {url for raw in page.resources if (url := absolute_http(base, raw)) and url.startswith("http:")}
+    if response.url.startswith("https:") and mixed:
+        add("mixed", "Onbeveiligde bronnen", "warning", f"{len(mixed)} unieke bronnen gebruiken HTTP.")
+
+    alternates = {}
+    invalid = 0
+    for language, href in page.alternates:
+        if not re.fullmatch(r"x-default|[a-z]{2,3}(?:-[a-z]{4})?(?:-[a-z]{2}|-[0-9]{3})?", language):
+            invalid += 1
+        elif not (url := absolute_http(base, href)) or language in alternates:
+            invalid += 1
+        else:
+            alternates[language] = url
+    if invalid:
+        add("hreflang", "Hreflang", "warning", f"{invalid} ongeldige of dubbel opgegeven taalverwijzingen.")
+
+    invalid_json = 0
+    for script in page.structured_scripts:
+        try:
+            value = json.loads("".join(script))
+        except (ValueError, RecursionError):
+            invalid_json += 1
+        else:
+            invalid_json += not isinstance(value, (dict, list))
+    if invalid_json:
+        add("jsonld", "JSON-LD", "warning", f"{invalid_json} JSON-LD-blokken zijn ongeldig.")
+    return {"hreflang_count": len(alternates), "jsonld_count": len(page.structured_scripts) - invalid_json}
 
 
 def analyze_page(response, add):
@@ -152,7 +212,8 @@ def analyze_page(response, add):
     internal = sum(urlsplit(target).hostname == hostname for target in targets)
     add("links", "Links op deze pagina", "info",
         f"{internal} uniek intern en {len(targets) - internal} uniek uitgaand, ingedeeld op hostnaam.")
-    return {"title": title, "description": description}, list(targets)
+    extended = add_extended_checks(page, response, base, title, description, add)
+    return {"title": title, "description": description, "canonical": canonical, **extended}, list(targets)
 
 
 def add_robots(response, add, request):

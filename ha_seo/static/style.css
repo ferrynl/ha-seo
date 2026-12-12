@@ -78,3 +78,21 @@ input { padding: 8px; min-width: 0; border: 1px solid var(--line); border-radius
 .page-result summary { cursor: pointer; font-weight: 600; }
 .page-result summary .status { margin-inline-start: 8px; }
 .page-result p { margin-top: 5px; }
+
+.audit-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-top: 16px; }
+.audit-stat { display: grid; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; }
+.audit-stat strong { font-size: 1.45rem; }
+.stat-error { color: var(--danger); }
+.stat-info { color: var(--accent); }
+.report-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.report-filters select { font: inherit; max-width: 100%; color: var(--ink); background: var(--surface); border: 1px solid var(--line); padding: 6px 9px; border-radius: 8px; }
+.issue-urls { margin-top: 6px; padding-left: 12px; border-left: 2px solid var(--line); }
+.audit-section input[type="search"] { margin-top: 8px; width: min(100%, 300px); }
+
+#data-result { margin-top: 16px; }
+#data-result input[type="search"] { margin-top: 16px; width: min(100%, 340px); }
+.data-table { overflow-x: auto; margin: 8px 0; }
+.data-table table { width: 100%; border-collapse: collapse; }
+.data-table th, .data-table td { border-bottom: 1px solid var(--line); padding: 8px; text-align: left; }
+.data-table td { min-width: 75px; font-size: .88rem; max-width: 260px; overflow-wrap: anywhere; }
+#data-panel details summary { cursor: pointer; font-weight: 650; margin-bottom: 8px; }

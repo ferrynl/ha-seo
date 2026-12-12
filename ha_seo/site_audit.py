@@ -13,8 +13,10 @@ from xml.etree import ElementTree
 
 from audit import NETWORK_ERRORS, absolute_http, analyze_page, decode
 from fetcher import FetchError, fetch, normalize_url
+from audit_report import add_issue, report_findings
 
-PAGE_LIMIT = 12
+PAGE_LIMITS = (12, 25, 50)
+DEFAULT_PAGE_LIMIT = 25
 SITEMAP_LIMIT = 5
 XML_LIMIT = 1024 * 1024
 ROBOTS_LIMIT = 512 * 1024
@@ -161,6 +163,8 @@ class Crawl:
     def page(self, url, source):
         row = {"url": url, "source": source, "issues": [], "status": "unknown"}
         try:
+            self.allow_page(url)
+            start = time.monotonic()
             response = self.request(url, HTML, guard=self.allow_page)
         except RobotsBlocked as error:
             row.update(status="blocked", detail=str(error))
@@ -169,7 +173,8 @@ class Crawl:
             row.update(detail=str(error) if isinstance(error, FetchError) else "DNS-, TLS- of verbindingsfout.")
             return row, []
 
-        row.update(final_url=response.url, http_status=response.status, redirects=response.redirects)
+        row.update(final_url=response.url, http_status=response.status, redirects=response.redirects,
+                   response_ms=round((time.monotonic() - start) * 1000), html_bytes=len(response.body))
         if response.status in {404, 410}:
             row.update(status="missing", detail=f"HTTP {response.status}")
             return row, []
@@ -186,6 +191,12 @@ class Crawl:
 
         metadata, links = analyze_page(response, add)
         row.update(status="html", **metadata)
+        if not response.url.startswith("https:"):
+            add_issue(row, "https", "warning", "De uiteindelijke URL gebruikt HTTP.")
+        if row["response_ms"] >= 2000:
+            add_issue(row, "slow_html", "info", f"HTML opgehaald in {row['response_ms']} ms.")
+        if row["html_bytes"] >= 500_000:
+            add_issue(row, "large_html", "info", f"HTML-document is {round(row['html_bytes'] / 1024)} KiB.")
         if response.redirects > 1:
             row["issues"].append({"key": "redirects", "title": "Redirectketen", "status": "warning",
                                   "detail": f"Deze URL verwijst {response.redirects} keer door."})
@@ -207,8 +218,10 @@ def sitemap_entries(body):
     return tag, [value.text.strip() for value in root.findall(f"{namespace}{entry}/{namespace}loc") if value.text]
 
 
-def technical_audit(url, request=fetch):
-    deadline = time.monotonic() + 30
+def technical_audit(url, request=fetch, *, page_limit=DEFAULT_PAGE_LIMIT):
+    if type(page_limit) is not int or page_limit not in PAGE_LIMITS:
+        raise ValueError("Kies een geldige crawllimiet.")
+    deadline = time.monotonic() + {12: 25, 25: 45, 50: 70}[page_limit]
     crawl = Crawl(url, request, deadline)
     started = datetime.now(timezone.utc).isoformat()
     first, links = crawl.page(url, None)
@@ -219,6 +232,7 @@ def technical_audit(url, request=fetch):
     queue = deque()
     scheduled = set(visited)
     sources = {}
+    edges = defaultdict(set)
 
     def discover(addresses, source):
         for item in addresses:
@@ -227,6 +241,7 @@ def technical_audit(url, request=fetch):
                 continue
             if source and (target in scheduled or len(scheduled) < 500) and source != target:
                 sources.setdefault(target, source)
+                edges[source].add(target)
             if target not in scheduled and len(scheduled) < 500:
                 scheduled.add(target)
                 queue.append(target)
@@ -235,7 +250,7 @@ def technical_audit(url, request=fetch):
     discover(mapped[:4], None)
     discover(links[4:], base)
     discover(mapped[4:], None)
-    while queue and len(rows) < PAGE_LIMIT and time.monotonic() < deadline:
+    while queue and len(rows) < page_limit and time.monotonic() < deadline:
         target = queue.popleft()
         if target in visited:
             continue
@@ -253,15 +268,17 @@ def technical_audit(url, request=fetch):
         for final_url, row in unique.items():
             if row[key]:
                 values[row[key].casefold()].append(final_url)
-        duplicates.extend({"label": label, "value": unique[urls[0]][key], "urls": urls}
+        duplicates.extend({"key": "duplicate_" + key, "label": label, "value": unique[urls[0]][key], "urls": urls}
                           for urls in values.values() if len(urls) > 1)
+    groups, summary = report_findings(rows, files, duplicates, edges, mapped, base)
     return {
         "kind": "site", "url": url, "checked_at": started, "score": None, "rows": rows,
         "status": "complete" if unique else "incomplete", "sitemaps": files, "duplicates": duplicates,
-        "limit": PAGE_LIMIT, "limited": bool(queue) or time.monotonic() >= deadline,
+        "limit": page_limit, "limited": bool(queue) or len(scheduled) >= 500 or time.monotonic() >= deadline,
+        "issue_groups": groups, "issue_summary": summary,
         "sitemap_sample": len(mapped), "checks": [],
     }
 
 
 if __name__ == "__main__":
-    print(json.dumps(technical_audit(sys.argv[1]), ensure_ascii=True))
+    print(json.dumps(technical_audit(sys.argv[1], page_limit=int(sys.argv[2]) if len(sys.argv) > 2 else DEFAULT_PAGE_LIMIT), ensure_ascii=True))

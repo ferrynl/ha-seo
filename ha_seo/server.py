@@ -9,18 +9,21 @@ import subprocess
 import sys
 import threading
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from audit_report import compare_findings
 from fetcher import normalize_url
 from security_center import export_report
+from search_data import import_rows, present_snapshot
+from site_audit import DEFAULT_PAGE_LIMIT, PAGE_LIMITS
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.2.0"
-STATIC = {"/": "index.html", "/app.js": "app.js", "/style.css": "style.css"}
+VERSION = "0.3.0"
+STATIC = {"/": "index.html", "/app.js": "app.js", "/search-data.js": "search-data.js", "/style.css": "style.css"}
 AUDIT_SLOT = threading.Lock()
 SUPERVISOR_IP = "172.30.32.2"
 
@@ -45,6 +48,15 @@ class Store:
                 report TEXT NOT NULL
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS history_site ON audit_history(site_id, id DESC)")
+            db.execute("""CREATE TABLE IF NOT EXISTS seo_snapshots (
+                id INTEGER PRIMARY KEY,
+                site_id INTEGER NOT NULL REFERENCES sites(id),
+                kind TEXT NOT NULL,
+                source TEXT NOT NULL,
+                date TEXT NOT NULL,
+                rows TEXT NOT NULL,
+                UNIQUE(site_id, kind, source, date)
+            )""")
             existing = db.execute("""SELECT id, report FROM sites WHERE report IS NOT NULL AND NOT EXISTS (
                 SELECT 1 FROM audit_history WHERE site_id = sites.id AND kind = 'page'
             )""").fetchall()
@@ -76,6 +88,29 @@ class Store:
             row = db.execute("SELECT url FROM sites WHERE id = ?", (site_id,)).fetchone()
             return row["url"] if row else None
 
+    def save_snapshot(self, site_id, kind, source, day, rows):
+        with closing(self.connect()) as db, db:
+            db.execute("""INSERT INTO seo_snapshots(site_id, kind, source, date, rows) VALUES (?, ?, ?, ?, ?)
+                       ON CONFLICT(site_id, kind, source, date) DO UPDATE SET rows = excluded.rows""",
+                       (site_id, kind, source, day, json.dumps(rows, ensure_ascii=False)))
+            db.execute("""DELETE FROM seo_snapshots WHERE site_id = ? AND kind = ? AND id NOT IN (
+                SELECT id FROM seo_snapshots WHERE site_id = ? AND kind = ? ORDER BY date DESC, id DESC LIMIT 10
+            )""", (site_id, kind, site_id, kind))
+
+    def snapshots(self, site_id, kind):
+        with closing(self.connect()) as db:
+            rows = db.execute("""SELECT source, date, rows FROM seo_snapshots
+                WHERE site_id = ? AND kind = ? ORDER BY date DESC, id DESC LIMIT 10""",
+                (site_id, kind)).fetchall()
+        if not rows:
+            return None
+        current = dict(rows[0])
+        previous = next((dict(row) for row in rows[1:] if row["source"] == current["source"]), None)
+        current["rows"] = json.loads(current["rows"])
+        if previous:
+            previous["rows"] = json.loads(previous["rows"])
+        return present_snapshot(kind, current, previous)
+
     def history(self, site_id):
         with closing(self.connect()) as db:
             return [dict(row) for row in db.execute(
@@ -87,7 +122,18 @@ class Store:
         with closing(self.connect()) as db:
             row = db.execute("SELECT kind, report FROM audit_history WHERE id = ? AND site_id = ?",
                              (audit_id, site_id)).fetchone()
-            return {**json.loads(row["report"]), "kind": row["kind"]} if row else None
+            if row is None:
+                return None
+            report = {**json.loads(row["report"]), "kind": row["kind"]}
+            if row["kind"] == "site" and "issue_groups" in report:
+                older = db.execute("""SELECT report FROM audit_history WHERE site_id = ? AND kind = 'site'
+                    AND id < ? ORDER BY id DESC LIMIT 20""", (site_id, audit_id))
+                for entry in older:
+                    previous = json.loads(entry["report"])
+                    if previous.get("limit") == report.get("limit") and "issue_groups" in previous:
+                        report["comparison"] = compare_findings(report, previous)
+                        break
+        return report
 
     @staticmethod
     def insert_history(db, site_id, kind, report):
@@ -106,15 +152,17 @@ class Store:
             )""", (site_id, kind, site_id, kind))
 
 
-def run_audit(url, kind="page"):
+def run_audit(url, kind="page", page_limit=DEFAULT_PAGE_LIMIT):
     technical = kind == "site"
-    timeout = 45 if technical else 24
+    timeout = {12: 40, 25: 60, 50: 85}[page_limit] if technical else 24
     script = "site_audit.py" if technical else "audit.py"
+    args = [sys.executable, str(ROOT / script), url]
+    if technical:
+        args.append(str(page_limit))
     try:
         # A separate worker enforces a total deadline even when DNS or the peer stalls.
         result = subprocess.run(
-            [sys.executable, str(ROOT / script), url],
-            capture_output=True, encoding="utf-8", timeout=timeout,
+            args, capture_output=True, encoding="utf-8", timeout=timeout,
             env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             check=True,
         )
@@ -190,6 +238,9 @@ class Handler(BaseHTTPRequestHandler):
             self.json(HTTPStatus.OK, {"sites": self.server.store.sites()})
         elif path == "/api/history":
             self.get_history(parse_qs(location.query))
+        elif path == "/api/data":
+            query = parse_qs(location.query)
+            self.get_snapshot(query)
         elif path == "/api/security":
             self.json(HTTPStatus.OK, self.security_report())
         else:
@@ -217,9 +268,20 @@ class Handler(BaseHTTPRequestHandler):
         self.json(HTTPStatus.OK, {"history": history, "running": running,
                                   "failed": getattr(self.server, "failed_site", None) == site_id})
 
-    def read_payload(self):
+    def get_snapshot(self, query):
+        try:
+            site_id = int(query.get("site_id", ["0"])[0])
+            kind = query.get("kind", [""])[0]
+            if not (1 <= site_id < 2**63) or kind not in ("keywords", "backlinks"):
+                raise ValueError
+        except ValueError:
+            self.json(HTTPStatus.BAD_REQUEST, {"error": "Selecteer een site en een rapport."})
+            return
+        self.json(HTTPStatus.OK, {"snapshot": self.server.store.snapshots(site_id, kind)})
+
+    def read_payload(self, limit=8192):
         content_length = int(self.headers.get("Content-Length", "0"))
-        if not 0 < content_length <= 8192:
+        if not 0 < content_length <= limit:
             raise ValueError("Het verzoek is leeg of te groot.")
         data = json.loads(self.rfile.read(content_length).decode("utf-8"))
         if not isinstance(data, dict):
@@ -233,8 +295,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             path = urlsplit(self.path).path
-            data = self.read_payload()
-            if path == "/api/sites":
+            data = self.read_payload(2 * 1024 * 1024) if path == "/api/data" else self.read_payload()
+            if path == "/api/data":
+                self.create_snapshot(data)
+            elif path == "/api/sites":
                 self.create_site(data)
             elif path == "/api/audits":
                 self.create_audit(data)
@@ -249,6 +313,26 @@ class Handler(BaseHTTPRequestHandler):
         except sqlite3.OperationalError:
             self.json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Opslag tijdelijk niet beschikbaar. Probeer opnieuw."})
 
+    def create_snapshot(self, data):
+        site_id, kind, source, day = (data.get(key) for key in ("site_id", "kind", "source", "date"))
+        if type(site_id) is not int or not 1 <= site_id < 2**63 or kind not in ("keywords", "backlinks"):
+            raise ValueError("Selecteer een site en een rapport.")
+        if not isinstance(source, str) or not 1 <= len(source.strip()) <= 80:
+            raise ValueError("Geef de bron van de export op.")
+        if not isinstance(day, str) or len(day) != 10 or date.fromisoformat(day).isoformat() != day:
+            raise ValueError("Vul een geldige einddatum van de export in.")
+        content = data.get("csv")
+        if not isinstance(content, str) or len(content.encode("utf-8")) > 512 * 1024:
+            raise ValueError("Kies een CSV-bestand van maximaal 512 KiB.")
+        store = self.server.store
+        url = store.audit_url(site_id)
+        if url is None:
+            self.json(HTTPStatus.NOT_FOUND, {"error": "Site niet gevonden."})
+            return
+        rows = import_rows(kind, content, url)
+        store.save_snapshot(site_id, kind, source.strip(), day, rows)
+        self.json(HTTPStatus.CREATED, {"rows": len(rows)})
+
     def create_site(self, data):
         name = data.get("name")
         if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
@@ -261,6 +345,9 @@ class Handler(BaseHTTPRequestHandler):
         kind = data.get("kind", "page")
         if kind not in ("page", "site"):
             raise ValueError("Kies een geldige audit.")
+        page_limit = data.get("page_limit", DEFAULT_PAGE_LIMIT)
+        if kind == "site" and (type(page_limit) is not int or page_limit not in PAGE_LIMITS):
+            raise ValueError("Kies 12, 25 of 50 URL’s.")
         site_id = data.get("site_id")
         if type(site_id) is not int or not 1 <= site_id < 2**63:
             raise ValueError("Kies een opgeslagen site.")
@@ -276,7 +363,7 @@ class Handler(BaseHTTPRequestHandler):
             self.server.failed_site = None
             self.server.active_site = site_id
             try:
-                threading.Thread(target=self.complete_technical_audit, args=(site_id, url), daemon=True).start()
+                threading.Thread(target=self.complete_technical_audit, args=(site_id, url, page_limit), daemon=True).start()
             except RuntimeError:
                 self.server.active_site = None
                 AUDIT_SLOT.release()
@@ -292,10 +379,10 @@ class Handler(BaseHTTPRequestHandler):
         self.json(HTTPStatus.OK, report)
 
 
-    def complete_technical_audit(self, site_id, url):
+    def complete_technical_audit(self, site_id, url, page_limit):
         server = self.server
         try:
-            server.store.save_report(site_id, run_audit(url, "site"), "site")
+            server.store.save_report(site_id, run_audit(url, "site", page_limit), "site")
         except (OSError, sqlite3.Error):
             server.failed_site = site_id
         finally:

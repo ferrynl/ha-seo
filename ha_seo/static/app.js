@@ -75,7 +75,8 @@ function render() {
       selectedId = site.id;
       selectedReport = null;
       render();
-      refreshHistory().catch(showError);
+      if (byId("data-panel").hidden) refreshHistory().catch(showError);
+      else refreshData();
       list.querySelector('[aria-pressed="true"]').focus();
     };
     const item = el("li", "");
@@ -125,6 +126,54 @@ function addSection(parent, label, rows) {
   parent.append(section);
 }
 
+const topicLabels = {crawl: "Crawlbaarheid", content: "On-page SEO", links: "Interne links",
+  https: "HTTPS", international: "Internationale SEO", markup: "Gestructureerde data", performance: "HTML-prestaties"};
+
+function select(options, label) {
+  const field = el("select", "");
+  field.setAttribute("aria-label", label);
+  for (const [value, name] of options) {
+    const option = el("option", name);
+    option.value = value;
+    field.append(option);
+  }
+  return field;
+}
+
+function renderIssues(report, parent) {
+  if (!report.issue_groups) return;
+  const section = el("section", "", "audit-section");
+  section.append(el("h3", "Alle aandachtspunten"));
+  parent.append(section);
+  const filters = el("div", "", "report-filters");
+  const severity = select([["", "Alle statussen"], ["error", "Fouten"], ["warning", "Waarschuwingen"],
+    ["info", "Meldingen"]], "Ernst");
+  const topic = select([["", "Alle thema’s"], ...Object.entries(topicLabels)], "Thema");
+  const list = el("ul", "");
+  filters.append(severity, topic);
+  section.append(filters, list);
+
+  function renderFiltered() {
+    list.replaceChildren();
+    for (const group of report.issue_groups) {
+      if ((severity.value && severity.value !== group.status) || (topic.value && topic.value !== group.topic)) continue;
+      const item = el("li", "");
+      const details = el("details", "", "page-result");
+      const heading = el("summary", group.title + " · " + group.urls.length + " URL’s");
+      heading.append(el("span", labels[group.status], "status " + group.status));
+      const urls = el("ul", "", "issue-urls");
+      for (const url of group.urls) urls.append(el("li", url, "muted"));
+      details.append(heading, el("p", topicLabels[group.topic], "muted"), el("p", group.fix), urls);
+      item.append(details);
+      list.append(item);
+    }
+    if (!list.children.length) list.append(el("li", "Geen aandachtspunten binnen deze selectie.", "muted"));
+  }
+
+  severity.onchange = topic.onchange = renderFiltered;
+  renderFiltered();
+}
+
 function renderTechnical(report, result) {
   const htmlPages = new Set(report.rows.filter((row) => row.status === "html").map((row) => row.final_url)).size;
   const missing = report.rows.filter((row) => row.status === "missing");
@@ -136,6 +185,21 @@ function renderTechnical(report, result) {
     " URL’s gecontroleerd · " + brokenLinks.length + " kapotte interne links" +
     (report.limited ? " · crawl begrensd" : ""), "muted"));
 
+  if (report.issue_summary) {
+    const cards = el("div", "", "audit-cards");
+    for (const [key, label] of [["error", "Fouten"], ["warning", "Waarschuwingen"], ["info", "Meldingen"]]) {
+      const card = el("div", "", "audit-stat");
+      card.append(el("span", label, "muted"), el("strong", report.issue_summary[key], "stat-" + key));
+      cards.append(card);
+    }
+    result.append(cards);
+  }
+  if (report.comparison) {
+    const comparison = report.comparison;
+    result.append(el("p", "Vergelijking met " + dateLabel(comparison.previous_date) + " · " + comparison.shared +
+      " gedeelde URL’s · " + comparison.added + " nieuw · " + comparison.removed + " niet opnieuw aangetroffen", "muted"));
+  }
+  renderIssues(report, result);
   addSection(result, "Sitemaps", report.sitemaps.map((item) => checkRow(item.url, item.status, item.detail)));
   if (!report.sitemaps.length) result.append(el("p", "Geen sitemapbestand gecontroleerd.", "muted"));
   addSection(result, "Dubbele metadata", report.duplicates.map((item) =>
@@ -151,6 +215,13 @@ function renderTechnical(report, result) {
     if (row.final_url && row.final_url !== row.url) details.append(el("p", "Eind-URL · " + row.final_url, "muted"));
     if (row.source) details.append(el("p", "Link vanaf " + row.source, "muted"));
     if (row.detail) details.append(el("p", row.detail, "muted"));
+    if (row.incoming_count !== undefined) {
+      const attributes = [row.incoming_count + " inkomende links binnen de crawl", row.depth === null ?
+        "Geen klikroute gevonden" : row.depth + " klikken vanaf startpagina"];
+      if (row.in_sitemap) attributes.push("In sitemap gevonden");
+      if (row.status === "html") attributes.push(row.response_ms + " ms HTML", Math.round(row.html_bytes / 1024) + " KiB");
+      details.append(el("p", attributes.join(" · "), "muted"));
+    }
     const issues = el("ul", "");
     for (const issue of row.issues) issues.append(checkRow(issue.title, issue.status, issue.detail));
     if (row.issues.length) details.append(issues);
@@ -159,7 +230,19 @@ function renderTechnical(report, result) {
     listItem.append(details);
     return listItem;
   });
-  addSection(result, "Gecontroleerde URL’s", pages);
+  const pageSection = el("section", "", "audit-section");
+  const pageSearch = el("input", "");
+  pageSearch.type = "search";
+  pageSearch.placeholder = "Zoek een URL";
+  pageSearch.setAttribute("aria-label", "Zoek in gecontroleerde URL’s");
+  const pageList = el("ul", "");
+  pageList.append(...pages);
+  pageSearch.oninput = () => {
+    const value = pageSearch.value.trim().toLowerCase();
+    for (const [index, page] of pages.entries()) page.hidden = !report.rows[index].url.toLowerCase().includes(value);
+  };
+  pageSection.append(el("h3", "Gecontroleerde URL’s"), pageSearch, pageList);
+  result.append(pageSection);
 }
 
 function showError(error) {
@@ -215,6 +298,7 @@ async function refresh(preferredId = selectedId) {
   selectedReport = null;
   render();
   await refreshHistory();
+  if (!byId("data-panel").hidden) refreshData();
 }
 
 form.onsubmit = async (event) => {
@@ -260,7 +344,7 @@ siteAuditButton.onclick = async () => {
   auditRunning = true;
   render();
   try {
-    await api("audits", {site_id: id, kind: "site"});
+    await api("audits", {site_id: id, kind: "site", page_limit: Number(byId("crawl-limit").value)});
     runningSiteId = id;
     if (selectedId === id) {
       historySelect.value = "";
@@ -274,12 +358,16 @@ siteAuditButton.onclick = async () => {
   }
 };
 
-async function showSection(security) {
-  byId("overview").hidden = security;
-  byId("security").hidden = !security;
-  byId("overview-nav").setAttribute("aria-pressed", String(!security));
-  byId("security-nav").setAttribute("aria-pressed", String(security));
-  if (!security) return;
+async function showSection(mode) {
+  byId("overview").hidden = mode === "security";
+  byId("security").hidden = mode !== "security";
+  byId("audit-panel").hidden = mode !== "overview";
+  byId("data-panel").hidden = mode !== "data";
+  for (const section of ["overview", "data", "security"]) {
+    byId(section + "-nav").setAttribute("aria-pressed", String(mode === section));
+  }
+  if (mode === "data") refreshData();
+  if (mode !== "security") return;
 
   const summary = byId("security-summary");
   const list = byId("security-checks");
@@ -300,6 +388,10 @@ async function showSection(security) {
   }
 }
 
-byId("overview-nav").onclick = () => showSection(false);
-byId("security-nav").onclick = () => showSection(true);
+byId("overview-nav").onclick = () => {
+  showSection("overview");
+  refreshHistory().catch(showError);
+};
+byId("data-nav").onclick = () => showSection("data");
+byId("security-nav").onclick = () => showSection("security");
 refresh().catch((error) => notify(error.message, true));

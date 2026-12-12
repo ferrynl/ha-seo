@@ -6,6 +6,7 @@
   <title>HA SEO</title>
   <link rel="stylesheet" href="./style.css">
   <script defer src="./app.js"></script>
+  <script defer src="./search-data.js"></script>
 </head>
 <body>
   <main>
@@ -16,6 +17,7 @@
       </div>
       <nav aria-label="Onderdelen">
         <button id="overview-nav" type="button" aria-pressed="true">Sites &amp; audits</button>
+        <button id="data-nav" type="button" aria-pressed="false">Zoekwoorden &amp; backlinks</button>
         <button id="security-nav" type="button" aria-pressed="false">Security Center</button>
       </nav>
     </header>
@@ -36,7 +38,7 @@
         </form>
       </section>
 
-      <section class="panel audit" aria-labelledby="audit-heading">
+      <section id="audit-panel" class="panel audit" aria-labelledby="audit-heading">
         <div class="audit-header">
           <div>
             <h2 id="audit-heading">SEO-audit</h2>
@@ -47,6 +49,10 @@
             <button id="site-audit-button" class="primary" type="button" disabled>Site-audit</button>
           </div>
         </div>
+        <div class="audit-history">
+          <label for="crawl-limit">Crawllimiet</label>
+          <select id="crawl-limit"><option>12</option><option selected>25</option><option>50</option></select>
+        </div>
         <div class="audit-history" id="history-panel" hidden>
           <label for="history-select">Auditgeschiedenis</label>
           <select id="history-select"></select>
@@ -54,6 +60,27 @@
         <div id="audit-result" aria-live="polite">
           <p>Voeg een site toe om de eerste pagina te controleren.</p>
         </div>
+      </section>
+      <section id="data-panel" class="panel" aria-labelledby="data-heading" hidden>
+        <h2 id="data-heading">Zoekwoorden &amp; backlinks</h2>
+        <div class="report-filters">
+          <button id="keywords-nav" type="button" aria-pressed="true">Zoekwoorden</button>
+          <button id="backlinks-nav" type="button" aria-pressed="false">Backlinks</button>
+        </div>
+        <div id="data-result" aria-live="polite"></div>
+        <details class="audit-section">
+          <summary>CSV importeren</summary>
+          <form id="data-form">
+            <p id="data-hint" class="muted"></p>
+            <label for="data-source">Bron</label>
+            <input id="data-source" name="source" required maxlength="80">
+            <label for="data-date">Einddatum van de export</label>
+            <input id="data-date" name="date" type="date" required>
+            <label for="data-file">CSV-bestand</label>
+            <input id="data-file" type="file" accept=".csv,text/csv" required>
+            <button type="submit" class="primary">Importeer gegevens</button>
+          </form>
+        </details>
       </section>
     </div>
 
