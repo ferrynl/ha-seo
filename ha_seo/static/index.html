@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HA SEO</title>
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="masthead">
+      <div>
+        <div class="brand">HA SEO <span class="badge">Beta</span></div>
+        <h1>SEO-overzicht</h1>
+      </div>
+      <nav aria-label="Onderdelen">
+        <button id="overview-nav" type="button" aria-pressed="true">Sites &amp; audits</button>
+        <button id="security-nav" type="button" aria-pressed="false">Security Center</button>
+      </nav>
+    </header>
+
+    <div id="notice" role="status" aria-live="polite"></div>
+
+    <div id="overview" class="workspace">
+      <section class="panel sites" aria-labelledby="sites-heading">
+        <h2 id="sites-heading">Mijn sites</h2>
+        <ul id="site-list"></ul>
+        <form id="site-form">
+          <h3>Site toevoegen</h3>
+          <label for="name">Naam</label>
+          <input id="name" name="name" maxlength="100" placeholder="Mijn website" required>
+          <label for="url">Pagina-URL of domein</label>
+          <input id="url" name="url" inputmode="url" maxlength="2048" placeholder="voorbeeld.nl" required>
+          <button type="submit" class="primary">Site opslaan</button>
+        </form>
+      </section>
+
+      <section class="panel audit" aria-labelledby="audit-heading">
+        <div class="audit-header">
+          <div>
+            <h2 id="audit-heading">SEO-audit</h2>
+            <p id="audit-url" class="muted"></p>
+          </div>
+          <button id="audit-button" class="primary" type="button" disabled>Start SEO-check</button>
+        </div>
+        <div id="audit-result" aria-live="polite">
+          <p>Voeg een site toe om de eerste pagina te controleren.</p>
+        </div>
+      </section>
+    </div>
+
+    <section id="security" class="panel" aria-labelledby="security-heading" hidden>
+      <h2 id="security-heading">Security Center</h2>
+      <p id="security-summary" class="muted"></p>
+      <ul id="security-checks"></ul>
+      <a id="security-export" href="./api/security" download="ha-seo-security.json" hidden>Download diagnoserapport</a>
+    </section>
+  </main>
+</body>
+</html>

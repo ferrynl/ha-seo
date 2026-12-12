@@ -1,0 +1,17 @@
+name: Test HA SEO
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tests -v
+      - run: node --check ha_seo/static/app.js
+      - run: docker build --tag ha-seo:ci ha_seo
