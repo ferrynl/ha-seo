@@ -3,22 +3,33 @@ name: Test HA SEO
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    env:
-      HA_SEO_HTTP_TEST: '1'
+  container:
+    name: Python en container · ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
-      - run: python3 -m unittest discover -s tests -v
-      - run: |
-          node --check ha_seo/static/app.js
-          node --check ha_seo/static/search-data.js
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: docker build --tag ha-seo:ci ha_seo
+      - name: Python-regressie en HTTP-tests in productie-image
+        run: |
+          docker run --rm -e HA_SEO_HTTP_TEST=1 -v "$PWD:/workspace:ro" -w /workspace ha-seo:ci \
+            python -B -m unittest discover -s tests -v
       - name: Controleer of de app in Docker start
         run: |
           docker run -d --name ha-seo-smoke ha-seo:ci python server.py --dev
@@ -30,3 +41,24 @@ jobs:
             sleep 1
           done
           exit 1
+
+  browser:
+    name: Browser · desktop en mobiel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Controleer JavaScript
+        run: |
+          node --check ha_seo/static/app.js
+          node --check ha_seo/static/search-data.js
+      - name: Installeer Playwright en Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ha-seo-playwright" --ignore-scripts --no-audit --no-fund @playwright/test@1.66.0
+          "$RUNNER_TEMP/ha-seo-playwright/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Test de gebruikersflows
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/ha-seo-playwright/node_modules"
+          "$NODE_PATH/.bin/playwright" test --config tests/browser/playwright.config.cjs
