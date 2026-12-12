@@ -98,13 +98,15 @@ def connect_request(url):
     return connection, target
 
 
-def fetch(url, accept, limit=MAX_BODY):
+def fetch(url, accept, limit=MAX_BODY, *, guard=None):
     for redirects in range(5):
         url = normalize_url(url)
+        if guard is not None:
+            guard(url)
         connection, target = connect_request(url)
         try:
             connection.request("GET", target, headers={
-                "User-Agent": "HA-SEO/0.1 (+https://github.com/ferrynl/ha-seo)",
+                "User-Agent": "HA-SEO/0.2 (+https://github.com/ferrynl/ha-seo)",
                 "Accept": accept,
                 "Accept-Encoding": "identity",
                 "Connection": "close",

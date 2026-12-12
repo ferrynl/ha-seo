@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ha_seo"))
 from audit import audit
 from fetcher import FetchError, Response, connect_request, normalize_url, public_address
 from server import Handler, Store
+from site_audit import rule_matches, sitemap_entries, technical_audit
 
 URL = "https://example.com/"
 HTML = b"""<!doctype html><html lang="nl"><head><title>Voorbeeld</title>
@@ -104,7 +106,70 @@ class AppTest(unittest.TestCase):
             status, received = request("/api/audits", {"site_id": created["id"]}, headers)
         self.assertEqual((status, received), (200, report))
         self.assertEqual(Store(database).sites()[0]["report"], report)
+        _, history = request(f'/api/history?site_id={created["id"]}')
+        entry = history["history"][0]
+        self.assertEqual(entry["kind"], "page")
+        self.assertEqual(request(f'/api/history?site_id={created["id"]}&audit_id={entry["id"]}')[1]["score"], 100)
+        with patch("server.threading.Thread") as thread, patch("server.run_audit", return_value={"rows": []}):
+            def start_inline():
+                task = thread.call_args.kwargs
+                task["target"](*task["args"])
+            thread.return_value.start.side_effect = start_inline
+            self.assertEqual(request("/api/audits", {"site_id": created["id"], "kind": "site"}, headers)[0], 202)
+        _, history = request(f'/api/history?site_id={created["id"]}')
+        self.assertEqual([item["kind"] for item in history["history"]], ["site", "page"])
+        self.assertEqual(Store(database).sites()[0]["report"], report)
         _, security = request("/api/security")
         self.assertEqual(security["app"], "HA SEO")
         self.assertIsNone(security["cves"])
         self.assertNotIn(URL, json.dumps(security))
+
+
+class TechnicalAuditTest(unittest.TestCase):
+    def test_sitemap_fallback_robots_broken_links_and_duplicates(self):
+        requests = []
+        sitemap = b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://example.com/duplicate</loc></url></urlset>'
+        links = b'<a href="/gone">Kapotte link</a><a href="/private/data">Privaat</a>'
+        root_html = HTML.replace(b'<img src="logo.png" alt="">', links)
+        resources = {
+            URL: response(root_html),
+            URL + "robots.txt": response(b"User-agent: *\nDisallow: /private/*\n", url=URL + "robots.txt", mime="text/plain"),
+            URL + "sitemap.xml": response(sitemap, url=URL + "sitemap.xml", mime="text/xml"),
+            URL + "gone": response(b"", status=410, url=URL + "gone"),
+            URL + "blog": response(b"", status=200, url=URL + "blog", mime="application/pdf"),
+            URL + "duplicate": response(HTML, url=URL + "duplicate"),
+        }
+
+        def request(url, *_args, guard):
+            guard(url)
+            requests.append(url)
+            return resources[url]
+
+        report = technical_audit(URL, request)
+        rows = {row["url"]: row for row in report["rows"]}
+        self.assertEqual(report["sitemap_sample"], 1)
+        self.assertIn(URL + "sitemap.xml", requests)
+        self.assertNotIn(URL + "private/data", requests)
+        self.assertNotIn("https://example.org/", requests)
+        self.assertEqual(rows[URL + "private/data"]["status"], "blocked")
+        self.assertEqual(rows[URL + "gone"]["status"], "missing")
+        self.assertEqual(rows[URL + "gone"]["source"], URL)
+        self.assertEqual(len(report["duplicates"]), 2)
+
+    def test_robot_matching_and_xml_limits(self):
+        self.assertTrue(rule_matches("/private/foo?x=1", "/private/*?x=1$"))
+        self.assertFalse(rule_matches("/private/foo?x=10", "/private/*?x=1$"))
+        self.assertTrue(rule_matches("/tmp/archive", "/%74mp/"))
+        with self.assertRaises(FetchError):
+            sitemap_entries(b'<!DOCTYPE urlset [<!ENTITY x "test">]><urlset/>')
+
+    def test_legacy_audit_migrates_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "sites.db"
+            with sqlite3.connect(database) as db:
+                db.execute("CREATE TABLE sites (id INTEGER PRIMARY KEY, name TEXT, url TEXT, report TEXT)")
+                db.execute("INSERT INTO sites VALUES (1, ?, ?, ?)", ("Voorbeeld", URL, '{"score": 96}'))
+            db.close()
+            store = Store(database)
+            self.assertEqual(store.history(1)[0]["score"], 96)
+            self.assertEqual(len(Store(database).history(1)), 1)

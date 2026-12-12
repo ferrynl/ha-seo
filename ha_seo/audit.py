@@ -148,10 +148,11 @@ def analyze_page(response, add):
     add("alt", "Alt-attributen", "warning" if page.missing_alt else "ok",
         f"{page.missing_alt} van {page.images} afbeeldingen zonder alt-attribuut. Lege alt-tekst is toegestaan voor decoratieve afbeeldingen.")
     hostname = urlsplit(response.url).hostname
-    targets = {target for href in page.links if (target := absolute_http(base, href))}
+    targets = dict.fromkeys(target for href in page.links if (target := absolute_http(base, href)))
     internal = sum(urlsplit(target).hostname == hostname for target in targets)
     add("links", "Links op deze pagina", "info",
         f"{internal} uniek intern en {len(targets) - internal} uniek uitgaand, ingedeeld op hostnaam.")
+    return {"title": title, "description": description}, list(targets)
 
 
 def add_robots(response, add, request):
@@ -169,7 +170,7 @@ def add_robots(response, add, request):
                 sitemaps.append(value.strip())
         add("robots", "robots.txt", "info", "robots.txt is bereikbaar.")
         add("sitemap", "Sitemapverwijzingen", "info",
-            f"{len(set(sitemaps))} unieke verwijzingen in robots.txt. De XML is in deze fase niet gecontroleerd.")
+            f"{len(set(sitemaps))} unieke verwijzingen in robots.txt. Gebruik Site-audit om de XML te controleren.")
     else:
         add("robots", "robots.txt", "info", f"Geen tekstbestand ontvangen (HTTP {robots.status}).")
 

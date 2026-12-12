@@ -1,6 +1,6 @@
 name: HA SEO
 slug: ha_seo
-version: "0.1.0"
+version: "0.2.0"
 description: Beheer websites en controleer de on-page SEO vanuit Home Assistant.
 url: https://github.com/ferrynl/ha-seo
 arch: [amd64, aarch64]

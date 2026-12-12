@@ -42,7 +42,14 @@
             <h2 id="audit-heading">SEO-audit</h2>
             <p id="audit-url" class="muted"></p>
           </div>
-          <button id="audit-button" class="primary" type="button" disabled>Start SEO-check</button>
+          <div class="audit-actions">
+            <button id="audit-button" type="button" disabled>Pagina-audit</button>
+            <button id="site-audit-button" class="primary" type="button" disabled>Site-audit</button>
+          </div>
+        </div>
+        <div class="audit-history" id="history-panel" hidden>
+          <label for="history-select">Auditgeschiedenis</label>
+          <select id="history-select"></select>
         </div>
         <div id="audit-result" aria-live="polite">
           <p>Voeg een site toe om de eerste pagina te controleren.</p>
