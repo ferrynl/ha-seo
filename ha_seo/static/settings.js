@@ -148,3 +148,38 @@ byId("gsc-disconnect").onclick = async () => {
     setOAuthBusy(false);
   }
 };
+
+const backlinkProviderForm = byId("backlink-provider-form");
+const backlinkProviderStatus = byId("backlink-provider-status");
+const backlinkDisconnect = byId("backlink-disconnect");
+
+async function refreshBacklinkSettings() {
+  try {
+    const {configured} = await api("backlinks");
+    backlinkDisconnect.hidden = !configured;
+    backlinkProviderStatus.textContent = configured ? "API-gegevens opgeslagen." : "";
+  } catch (error) {
+    backlinkProviderStatus.textContent = error.message;
+  }
+}
+
+async function changeBacklinkSettings(data) {
+  const buttons = backlinkProviderForm.querySelectorAll("button");
+  for (const button of buttons) button.disabled = true;
+  try {
+    await api("backlinks", data);
+    backlinkProviderForm.reset();
+    await refreshBacklinkSettings();
+  } catch (error) {
+    backlinkProviderStatus.textContent = error.message;
+  } finally {
+    for (const button of buttons) button.disabled = false;
+  }
+}
+
+backlinkProviderForm.onsubmit = (event) => {
+  event.preventDefault();
+  changeBacklinkSettings({action: "configure", login: byId("backlink-login").value,
+    password: byId("backlink-password").value});
+};
+backlinkDisconnect.onclick = () => changeBacklinkSettings({action: "disconnect"});

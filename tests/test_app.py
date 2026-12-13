@@ -74,7 +74,7 @@ class AppTest(unittest.TestCase):
     def test_site_audit_reload_and_security_export(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "sites.db"
-            server = SimpleNamespace(store=Store(database), dev=True)
+            server = SimpleNamespace(store=Store(database), dev=True, active_backlink_site=None, backlink_errors={})
             self.exercise_app(server, database)
 
     def exercise_app(self, server, database):
@@ -97,7 +97,7 @@ class AppTest(unittest.TestCase):
 
         headers = {"Content-Type": "application/json", "X-HA-SEO": "1"}
         self.assertIn(b"SEO-overzicht", request("/")[1])
-        self.assertIn(b"Versie 0.4.1", request("/")[1])
+        self.assertIn(b"Versie 0.5.0", request("/")[1])
         site = {"name": "Voorbeeld", "url": URL}
         self.assertEqual(request("/api/sites", site)[0], 403)
         self.assertEqual(request("/api/sites", site, {**headers, "Sec-Fetch-Site": "cross-site"})[0], 403)
@@ -105,6 +105,23 @@ class AppTest(unittest.TestCase):
         self.assertEqual(status, 201)
         self.assertEqual(request("/api/sites", site, headers)[0], 409)
         site_id = created["id"]
+        backlinks_path = "/api/backlinks"
+        backlinks_query = f"{backlinks_path}?site_id={site_id}"
+        self.assertEqual(request(backlinks_query), (200, {"configured": False, "running": False,
+                                                         "last_error": None, "report": None}))
+        backlink_account = {"action": "configure", "login": "fixture@example.com", "password": "fixture-password"}
+        self.assertEqual(request(backlinks_path, backlink_account, headers), (200, {"configured": True}))
+        self.assertNotIn("fixture-password", json.dumps(request(backlinks_query)))
+        sync_backlinks = {"action": "sync", "site_id": site_id, "limit": 1000, "status": "live"}
+        with patch("server.threading.Thread") as thread, patch("backlinks_provider.backlink_report",
+                                                               return_value={"rows": []}):
+            def start_backlinks():
+                task = thread.call_args.kwargs
+                task["target"](*task["args"])
+            thread.return_value.start.side_effect = start_backlinks
+            self.assertEqual(request(backlinks_path, sync_backlinks, headers)[0], 202)
+        self.assertEqual(request(backlinks_query)[1]["report"], {"rows": []})
+        self.assertIsNone(request(backlinks_query + "&status_only=1")[1]["report"])
         gsc_path = "/api/search-console"
         gsc_query = f"{gsc_path}?site_id={site_id}"
         origin = "https://ha.example.com"

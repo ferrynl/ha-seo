@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import backlinks_provider
 import search_console
 from audit_report import compare_findings
 from fetcher import normalize_url
@@ -26,10 +27,11 @@ from search_data import import_rows, present_snapshot
 from site_audit import DEFAULT_PAGE_LIMIT, PAGE_LIMITS
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 STATIC = {"/": "index.html", "/app.js": "app.js", "/search-data.js": "search-data.js", "/style.css": "style.css",
           "/search-console.js": "search-console.js", "/settings.js": "settings.js"}
 AUDIT_SLOT = threading.Lock()
+BACKLINK_SLOT = threading.Lock()
 SEARCH_CONSOLE_SLOT = threading.Lock()
 SUPERVISOR_IP = "172.30.32.2"
 
@@ -68,6 +70,14 @@ class Store:
                 credentials TEXT NOT NULL
             )""")
             db.execute("""CREATE TABLE IF NOT EXISTS search_console_reports (
+                site_id INTEGER PRIMARY KEY REFERENCES sites(id),
+                report TEXT NOT NULL
+            )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS backlink_provider_account (
+                id INTEGER PRIMARY KEY CHECK(id = 1),
+                credentials TEXT NOT NULL
+            )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS backlink_provider_reports (
                 site_id INTEGER PRIMARY KEY REFERENCES sites(id),
                 report TEXT NOT NULL
             )""")
@@ -124,6 +134,31 @@ class Store:
         with closing(self.connect()) as db, db:
             db.execute("""INSERT INTO search_console_reports VALUES (?, ?)
                        ON CONFLICT(site_id) DO UPDATE SET report = excluded.report""",
+                       (site_id, json.dumps(report, ensure_ascii=False)))
+
+    def backlink_credentials(self):
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT credentials FROM backlink_provider_account WHERE id = 1").fetchone()
+            return json.loads(row["credentials"]) if row else None
+
+    def set_backlink_credentials(self, credentials):
+        with closing(self.connect()) as db, db:
+            if credentials is None:
+                db.execute("DELETE FROM backlink_provider_account")
+            else:
+                db.execute("""INSERT INTO backlink_provider_account VALUES (1, ?)
+                              ON CONFLICT(id) DO UPDATE SET credentials = excluded.credentials""",
+                           (json.dumps(credentials),))
+
+    def backlink_report(self, site_id):
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT report FROM backlink_provider_reports WHERE site_id = ?", (site_id,)).fetchone()
+            return json.loads(row["report"]) if row else None
+
+    def save_backlink_report(self, site_id, report):
+        with closing(self.connect()) as db, db:
+            db.execute("""INSERT INTO backlink_provider_reports VALUES (?, ?)
+                          ON CONFLICT(site_id) DO UPDATE SET report = excluded.report""",
                        (site_id, json.dumps(report, ensure_ascii=False)))
 
     def save_snapshot(self, site_id, kind, source, day, rows):
@@ -224,6 +259,8 @@ class Server(ThreadingHTTPServer):
         self.dev = dev
         self.active_site = None
         self.failed_site = None
+        self.active_backlink_site = None
+        self.backlink_errors = {}
         super().__init__(address, Handler)
 
     def verify_request(self, request, client_address):
@@ -280,6 +317,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_body(HTTPStatus.OK, content, mime + "; charset=utf-8", app_page=path == "/")
         elif path == "/api/sites":
             self.json(HTTPStatus.OK, {"sites": self.server.store.sites()})
+        elif path == "/api/backlinks":
+            self.get_backlinks(parse_qs(location.query))
         elif path == "/api/history":
             self.get_history(parse_qs(location.query))
         elif path == "/api/data":
@@ -291,6 +330,22 @@ class Handler(BaseHTTPRequestHandler):
             self.json(HTTPStatus.OK, self.security_report())
         else:
             self.json(HTTPStatus.NOT_FOUND, {"error": "Pagina niet gevonden."})
+
+    def get_backlinks(self, query):
+        store = self.server.store
+        try:
+            site_id = int(query.get("site_id", ["0"])[0])
+            if not 0 <= site_id < 2**63:
+                raise ValueError
+        except ValueError:
+            self.json(HTTPStatus.BAD_REQUEST, {"error": "Selecteer een geldige site."})
+            return
+        running = self.server.active_backlink_site == site_id
+        error = self.server.backlink_errors.get(site_id)
+        # Poll status without retransmitting a previously saved backlink report.
+        report = None if running or "status_only" in query or not site_id else store.backlink_report(site_id)
+        self.json(HTTPStatus.OK, {"configured": store.backlink_credentials() is not None, "running": running,
+                                  "last_error": error, "report": report})
 
     def get_search_console(self, query):
         store = self.server.store
@@ -356,6 +411,8 @@ class Handler(BaseHTTPRequestHandler):
             data = self.read_payload(2 * 1024 * 1024) if path == "/api/data" else self.read_payload()
             if path == "/api/data":
                 self.create_snapshot(data)
+            elif path == "/api/backlinks":
+                self.update_backlinks(data)
             elif path == "/api/search-console":
                 self.update_search_console(data)
             elif path == "/api/sites":
@@ -374,6 +431,56 @@ class Handler(BaseHTTPRequestHandler):
             self.json(HTTPStatus.CONFLICT, {"error": "Deze URL staat al in je sites."})
         except sqlite3.OperationalError:
             self.json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Opslag tijdelijk niet beschikbaar. Probeer opnieuw."})
+
+    def update_backlinks(self, data):
+        store = self.server.store
+        action = data.get("action")
+        if action in ("configure", "disconnect"):
+            credentials = backlinks_provider.credentials_from(data) if action == "configure" else None
+            store.set_backlink_credentials(credentials)
+            self.json(HTTPStatus.OK, {"configured": credentials is not None})
+            return
+        if action != "sync":
+            raise ValueError("Kies een geldige backlinkactie.")
+        site_id, limit, status = (data.get(key) for key in ("site_id", "limit", "status"))
+        if type(site_id) is not int or not 1 <= site_id < 2**63:
+            raise ValueError("Kies een opgeslagen site.")
+        if type(limit) is not int or limit not in backlinks_provider.LIMITS or status not in backlinks_provider.STATUSES:
+            raise ValueError("Kies een geldig maximum en een geldige linkstatus.")
+        site_url = store.audit_url(site_id)
+        if not site_url:
+            raise ValueError("Site niet gevonden.")
+        credentials = store.backlink_credentials()
+        if not credentials:
+            raise ValueError("Stel DataForSEO eerst in onder Instellingen.")
+        if not BACKLINK_SLOT.acquire(blocking=False):
+            self.json(HTTPStatus.CONFLICT, {"error": "Er loopt al een backlinkaanvraag."})
+            return
+
+        self.server.active_backlink_site = site_id
+        self.server.backlink_errors.pop(site_id, None)
+        try:
+            threading.Thread(target=self.complete_backlinks, args=(credentials, site_id, site_url, limit, status),
+                             daemon=True).start()
+        except RuntimeError:
+            self.server.active_backlink_site = None
+            BACKLINK_SLOT.release()
+            self.json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "De backlinkaanvraag kon niet worden gestart."})
+            return
+        self.json(HTTPStatus.ACCEPTED, {"running": True})
+
+    def complete_backlinks(self, credentials, site_id, site_url, limit, status):
+        server = self.server
+        try:
+            report = backlinks_provider.backlink_report(credentials, site_url, limit, status)
+            server.store.save_backlink_report(site_id, report)
+        except backlinks_provider.BacklinksError as error:
+            server.backlink_errors[site_id] = str(error)
+        except (sqlite3.Error, TypeError, AttributeError, ValueError):
+            server.backlink_errors[site_id] = "Het backlinkrapport kon niet worden verwerkt."
+        finally:
+            server.active_backlink_site = None
+            BACKLINK_SLOT.release()
 
     def update_search_console(self, data):
         action = data.get("action")

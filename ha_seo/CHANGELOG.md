@@ -1,5 +1,11 @@
 # Wijzigingen
 
+## 0.5.0
+
+- Zoekwoorden via de API ophalen in het bestaande zoekwoordenrapport, met maximaal 25.000 rijen per periode en officiële Search Console-totalen.
+- Backlinks via DataForSEO ophalen met actieve en verloren links, domeintotalen, ankerteksten, follow-status, rank en waarnemingsdatums.
+- API-rapporten en CSV-gegevens zijn beide beschikbaar. Een mislukte aanvraag vervangt het vorige API-rapport niet.
+
 ## 0.4.1
 
 - Aparte instellingen voor websites en de Google Search Console-koppeling.

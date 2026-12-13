@@ -139,7 +139,7 @@ function renderGscReport(report) {
       headings.append(cell);
     }
     const body = table.createTBody();
-    for (const row of rows) {
+    for (const row of rows.slice(0, report.row_limit)) {
       const tr = body.insertRow();
       const values = [row.label, ...gscMetrics.map(([key]) => gscValue(key, row[key]))];
       for (const value of values) tr.insertCell().textContent = value;
@@ -147,7 +147,10 @@ function renderGscReport(report) {
     table.setAttribute("aria-label", title);
     wrapper.append(table);
     if (dimension !== "daily") {
-      content.append(el("p", "Tot " + report.row_limit + " rijen, gesorteerd op klikken.", "muted"));
+      const detail = dimension === "queries" && rows.length > report.row_limit
+        ? " Bekijk het volledige opgehaalde rapport bij Zoekwoorden & backlinks."
+        : "";
+      content.append(el("p", "Tot " + report.row_limit + " rijen, gesorteerd op klikken." + detail, "muted"));
     }
     content.append(wrapper);
   }

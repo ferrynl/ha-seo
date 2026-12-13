@@ -24,6 +24,14 @@ Open **Zoekwoorden & backlinks**, kies een site en importeer een CSV-bestand van
 - **Backlinks** accepteert Source URL en Target URL, optioneel Anchor Text. Doel-URL’s horen bij de gekozen site. Links worden lokaal geteld per bron- en doel-URL. De tab toont verwijzende hosts, ankerteksten en welke links erbij komen of ontbreken in de volgende export.
 - Vul een einddatum en een consistente bronnaam in. Gebruik voor vergelijkingen dezelfde filters en perioden. Ontbreken in een volgende export bewijst niet dat een backlink verdwenen is. De app vergelijkt met de vorige export van dezelfde bron en bewaart de tien recentste exports per site en rapport.
 
+### Gegevens via de API
+
+Onder **Zoekwoorden & backlinks → API-gegevens** laad je Google-properties voor de actieve website en kies je een periode. HA SEO haalt de zoekopdrachten in batches op, tot maximaal 25.000 rijen per opgeslagen rapport. Google levert niet alle individuele zoekopdrachten, bijvoorbeeld vanwege anonimisering. De kaarten tonen de afzonderlijk opgehaalde propertytotalen.
+
+Voor backlinks vul je de DataForSEO API-login en het API-wachtwoord in onder **Instellingen → DataForSEO voor backlinks**. Kies bij **Backlinks** actief, verloren of beide en een maximum van 1.000, 5.000 of 10.000 rijen. HA SEO doet een overzichtsaanvraag en maximaal één lijstaanvraag per 1.000 rijen. DataForSEO brengt kosten in rekening per aanvraag en geretourneerde rij. Raadpleeg [de tarieven van DataForSEO](https://dataforseo.com/pricing/backlinks/backlinks). Het laatst geslaagde rapport per website blijft lokaal beschikbaar. De index van de provider bepaalt welke links bekend zijn.
+
+HA SEO bewaart de API-inloggegevens in de lokale appdatabase. Behandel appback-ups als vertrouwelijk. Onder **CSV-gegevens** kun je eerder geïmporteerde rapporten blijven bekijken.
+
 ## Google Search Console
 
 1. Schakel in je Google Cloud-project de [Search Console API](https://console.cloud.google.com/apis/library/searchconsole.googleapis.com) in.
@@ -32,7 +40,7 @@ Open **Zoekwoorden & backlinks**, kies een site en importeer een CSV-bestand van
 4. Vul het client-ID en clientgeheim in HA SEO in. Klik op **Koppeling voorbereiden** en daarna op **Inloggen bij Google**. Geef leestoegang met het Google-account dat de property kan bekijken. Eerdere geldige koppelingen blijven bij een upgrade werken.
 5. Ga naar **Google Search Console** in het menu, kies een website in de bovenbalk, laad de bijpassende properties en haal gegevens voor de laatste 7, 28 of 90 rapportdagen op. Zowel domeinproperties als URL-prefixproperties worden ondersteund.
 
-Het rapport bevat Google-webzoekresultaten met klikken, vertoningen, CTR en gemiddelde positie. Kies in de grafiek een meting om het verloop per dag te bekijken. De totalen komen rechtstreeks uit een afzonderlijke Google-aanvraag. De zoekopdrachten en pagina's tonen elk maximaal 500 rijen. Google kan geanonimiseerde zoekopdrachten weglaten en de laatste dagen ontbreken zolang Google de data verwerkt.
+Het rapport bevat Google-webzoekresultaten met klikken, vertoningen, CTR en gemiddelde positie. Kies in de grafiek een meting om het verloop per dag te bekijken. De totalen komen rechtstreeks uit een afzonderlijke Google-aanvraag. Het Search Console-overzicht toont maximaal 500 rijen per tabel. De uitgebreide zoekwoordentabel staat onder **Zoekwoorden & backlinks**. Google kan geanonimiseerde zoekopdrachten weglaten en de laatste dagen ontbreken zolang Google de data verwerkt.
 
 HA SEO bewaart het laatst geslaagde rapport per site en de OAuth-gegevens in de lokale appdatabase. Behandel appback-ups als vertrouwelijk. Ontkoppelen verwijdert de gegevens van de Google-module uit HA SEO. Wil je ook het token bij de bron intrekken, verwijder dan de toegang via [je Google-account](https://myaccount.google.com/connections).
 

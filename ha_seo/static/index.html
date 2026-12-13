@@ -62,6 +62,30 @@
           <button id="keywords-nav" type="button" aria-pressed="true">Zoekwoorden</button>
           <button id="backlinks-nav" type="button" aria-pressed="false">Backlinks</button>
         </div>
+        <div class="report-filters" aria-label="Databron">
+          <button id="data-live" type="button" aria-pressed="true">API-gegevens</button>
+          <button id="data-csv" type="button" aria-pressed="false">CSV-gegevens</button>
+        </div>
+        <div id="data-connection" class="audit-section" hidden>
+          <button class="text-button" type="button" data-settings>Databron instellen</button>
+        </div>
+        <form id="keyword-fetch" class="audit-section data-sync" hidden>
+          <button id="keyword-properties" type="button">Google-properties laden</button>
+          <label for="keyword-property">Google-property</label>
+          <select id="keyword-property" required></select>
+          <label for="keyword-period">Periode</label>
+          <select id="keyword-period"><option value="7">7 dagen</option><option value="28" selected>28 dagen</option><option value="90">90 dagen</option></select>
+          <button type="submit" class="primary">Zoekwoorden ophalen</button>
+        </form>
+        <form id="backlinks-fetch" class="audit-section data-sync" hidden>
+          <label for="backlink-state">Linkstatus</label>
+          <select id="backlink-state"><option value="live">Actief</option><option value="lost">Verloren</option><option value="all">Actief en verloren</option></select>
+          <label for="backlink-limit">Maximum aantal rijen</label>
+          <select id="backlink-limit"><option value="1000">1.000</option><option value="5000">5.000</option><option value="10000">10.000</option></select>
+          <p class="muted">DataForSEO rekent per aanvraag en geretourneerde rij.</p>
+          <button type="submit" class="primary">Backlinks ophalen</button>
+        </form>
+        <p id="data-fetch-status" class="muted" aria-live="polite"></p>
         <div id="data-result" aria-live="polite"></div>
         <details class="audit-section">
           <summary>CSV importeren</summary>
@@ -137,6 +161,19 @@
           <input id="oauth-secret" type="password" autocomplete="new-password" maxlength="512" required>
           <button id="oauth-prepare" type="submit" class="primary">Koppeling voorbereiden</button>
           <button id="oauth-login" type="button" class="primary" hidden>Inloggen bij Google</button>
+        </form>
+      </section>
+      <section class="panel" aria-labelledby="backlink-provider-heading">
+        <h2 id="backlink-provider-heading">DataForSEO voor backlinks</h2>
+        <p class="muted">Gebruik de API-inloggegevens van je DataForSEO-account. Er worden alleen aanvragen verstuurd wanneer je backlinks ophaalt.</p>
+        <p id="backlink-provider-status" class="muted" aria-live="polite"></p>
+        <form id="backlink-provider-form" class="audit-section">
+          <label for="backlink-login">DataForSEO API-login</label>
+          <input id="backlink-login" autocomplete="off" maxlength="250" required>
+          <label for="backlink-password">DataForSEO API-wachtwoord</label>
+          <input id="backlink-password" type="password" autocomplete="new-password" maxlength="512" required>
+          <button type="submit" class="primary">API-gegevens opslaan</button>
+          <button type="button" id="backlink-disconnect" hidden>API-gegevens verwijderen</button>
         </form>
       </section>
     </div>

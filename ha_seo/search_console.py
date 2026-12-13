@@ -10,6 +10,8 @@ from urllib.parse import quote, urlencode, urlsplit
 SCOPE = "https://www.googleapis.com/auth/webmasters.readonly"
 PERIODS = (7, 28, 90)
 ROW_LIMIT = 500
+KEYWORD_PAGE_SIZE = 5000
+KEYWORD_LIMIT = 25000
 API_HOST = "www.googleapis.com"
 API_PATH = "/webmasters/v3/sites"
 
@@ -116,20 +118,27 @@ def performance(token, property_url, days):
     body = {"startDate": start.isoformat(), "endDate": end.isoformat(), "type": "web", "dataState": "final"}
 
     def fetch(dimension):
-        query = {**body, "dimensions": [dimension] if dimension else [],
-                 "rowLimit": ROW_LIMIT if dimension else 1}
-        rows = request_google(API_HOST, path, token=token, json_body=query).get("rows", [])
-        result = []
-        for row in rows:
-            item = {key: row.get(key) for key in ("clicks", "impressions", "ctr", "position")}
-            if dimension:
-                item["label"] = row["keys"][0]
-            result.append(item)
-        return result
+        limit = KEYWORD_PAGE_SIZE if dimension == "query" else ROW_LIMIT if dimension else 1
+        maximum = KEYWORD_LIMIT if dimension == "query" else limit
+        items = {}
+        for offset in range(0, maximum, limit):
+            query = {**body, "dimensions": [dimension] if dimension else [],
+                     "rowLimit": limit, "startRow": offset}
+            rows = request_google(API_HOST, path, token=token, json_body=query).get("rows", [])
+            for row in rows:
+                item = {key: row.get(key) for key in ("clicks", "impressions", "ctr", "position")}
+                label = row["keys"][0] if dimension else ""
+                if dimension:
+                    item["label"] = label
+                items.setdefault(label, item)
+            if len(rows) < limit:
+                return list(items.values()), False
+        return list(items.values()), True
 
     # Totals come from a separate request because query-level rows omit anonymized searches.
     with ThreadPoolExecutor(max_workers=4) as executor:
         totals, queries, pages, daily = executor.map(fetch, (None, "query", "page", "date"))
     return {"property": property_url, "days": days, "start": body["startDate"], "end": body["endDate"],
-            "synced_at": now.isoformat(), "totals": totals[0] if totals else None, "queries": queries,
-            "pages": pages, "daily": daily, "row_limit": ROW_LIMIT}
+            "synced_at": now.isoformat(), "totals": totals[0][0] if totals[0] else None, "queries": queries[0],
+            "queries_limited": queries[1], "keyword_limit": KEYWORD_LIMIT,
+            "pages": pages[0], "daily": daily[0], "row_limit": ROW_LIMIT}
