@@ -96,7 +96,7 @@ test("Search Console koppelen, ophalen en terugvinden na herladen", async ({page
   await openSection(page, "Google Search Console");
   await page.getByRole("button", {name: "Properties laden"}).click();
   await expect(page.locator("#gsc-sync").getByLabel("Google-property")).toHaveValue("sc-domain:example.com");
-  await page.getByLabel("Periode", {exact: true}).selectOption("7");
+  await page.locator("#gsc-sync").getByLabel("Periode", {exact: true}).selectOption("7");
   await page.getByRole("button", {name: "Gegevens ophalen"}).click();
   await expect(page.getByRole("cell", {name: "wc papier", exact: true})).toBeVisible();
   await expect(page.getByRole("img", {name: /Klikken per dag/})).toBeVisible();
