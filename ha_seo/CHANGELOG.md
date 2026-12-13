@@ -1,5 +1,11 @@
 # Wijzigingen
 
+## 0.5.1
+
+- Verwijzende domeinen ophalen via CrawlGraph en Common Crawl met een gratis API-sleutel.
+- Google Search Console-links rechtstreeks importeren als nieuwste links of voorbeeldlinks, tot 100.000 rijen en 24 MiB per export.
+- CSV-bronnen afzonderlijk bekijken. Bij bronpagina-exports blijft de doel-URL leeg wanneer Google die niet meegeeft.
+
 ## 0.5.0
 
 - Zoekwoorden via de API ophalen in het bestaande zoekwoordenrapport, met maximaal 25.000 rijen per periode en officiële Search Console-totalen.

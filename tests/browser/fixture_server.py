@@ -52,15 +52,11 @@ def google_fixture(host, path, *, token=None, data=None, json_body=None):
     return {"rows": [row]}
 
 
-def backlinks_fixture(credentials, endpoint, query):
-    assert credentials == {"login": "fixture@example.com", "password": "fixture-password"}
-    assert query["target"] == "example.com"
-    if endpoint == "summary":
-        return {"backlinks": 12, "referring_domains": 3, "rank": 20}
-    assert endpoint == "backlinks" and query["offset"] == 0
-    return {"total_count": 1, "items": [{
-        "url_from": "https://news.example.org/vermelding", "url_to": URL, "anchor": "Testlink",
-        "domain_from": "news.example.org", "rank": 12, "dofollow": True, "is_lost": False,
+def backlinks_fixture(credentials, query):
+    assert credentials == {"key": "cg_live_fixture_test_key"}
+    assert query == {"domain": "example.com", "limit": 1000, "sort": "authority"}
+    return {"total_linking_domains": 1, "release_id": "cc-main-fixture", "results": [{
+        "linking_domain": "news.example.org", "num_hosts": 3, "cg_authority": 42, "cg_rank": 500,
     }]}
 
 

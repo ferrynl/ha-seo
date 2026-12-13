@@ -8,7 +8,7 @@ async function openSection(page, name) {
 
 test("site aanmaken en terugvinden na herladen", async ({page}, testInfo) => {
   await page.goto("/");
-  await expect(page.getByText("Versie 0.5.0", {exact: true})).toBeVisible();
+  await expect(page.getByText("Versie 0.5.1", {exact: true})).toBeVisible();
   await openSection(page, "Instellingen");
   const name = "Testwinkel " + testInfo.project.name;
   await page.getByLabel("Naam", {exact: true}).fill(name);
@@ -112,22 +112,37 @@ test("Search Console koppelen, ophalen en terugvinden na herladen", async ({page
   await expect(page.getByLabel("Client-ID")).toBeVisible();
 });
 
-test("backlinks via DataForSEO ophalen en na herladen bekijken", async ({page}) => {
+test("verwijzende domeinen via CrawlGraph ophalen en na herladen bekijken", async ({page}) => {
   await page.goto("/");
   await openSection(page, "Instellingen");
-  await page.getByLabel("DataForSEO API-login").fill("fixture@example.com");
-  await page.getByLabel("DataForSEO API-wachtwoord").fill("fixture-password");
+  await page.getByLabel("CrawlGraph API-sleutel").fill("cg_live_fixture_test_key");
   await page.getByRole("button", {name: "API-gegevens opslaan"}).click();
   await expect(page.getByText("API-gegevens opgeslagen.", {exact: true})).toBeVisible();
   await openSection(page, "Zoekwoorden & backlinks");
   await page.getByRole("button", {name: "Backlinks", exact: true}).click();
-  await page.getByRole("button", {name: "Backlinks ophalen"}).click();
-  await expect(page.getByRole("cell", {name: "Testlink", exact: true})).toBeVisible();
+  await page.getByRole("button", {name: "Verwijzende domeinen ophalen"}).click();
+  await expect(page.getByRole("cell", {name: "news.example.org", exact: true})).toBeVisible();
   await page.reload();
   await openSection(page, "Zoekwoorden & backlinks");
   await page.getByRole("button", {name: "Backlinks", exact: true}).click();
-  await expect(page.getByRole("cell", {name: "Testlink", exact: true})).toBeVisible();
+  await expect(page.getByRole("cell", {name: "news.example.org", exact: true})).toBeVisible();
   await openSection(page, "Instellingen");
   await page.getByRole("button", {name: "API-gegevens verwijderen"}).click();
   await expect(page.getByRole("button", {name: "API-gegevens verwijderen"})).toBeHidden();
+});
+
+test("Google Links-export importeren zonder doel-URL", async ({page}) => {
+  await page.goto("/");
+  await openSection(page, "Zoekwoorden & backlinks");
+  await page.getByRole("button", {name: "Backlinks", exact: true}).click();
+  await page.getByText("CSV importeren", {exact: true}).click();
+  await page.getByLabel("CSV-formaat").selectOption("google_latest");
+  await page.getByLabel("Einddatum van de export").fill("2026-12-13");
+  await page.getByLabel("CSV-bestand").setInputFiles({
+    name: "Latest links.csv", mimeType: "text/csv",
+    buffer: Buffer.from("Links,Last crawled\nhttps://review.example.org/papier,2026-12-09\n"),
+  });
+  await page.getByRole("button", {name: "Importeer gegevens"}).click();
+  await expect(page.getByRole("cell", {name: "https://review.example.org/papier", exact: true})).toBeVisible();
+  await expect(page.getByRole("cell", {name: "2026-12-09", exact: true})).toBeVisible();
 });
