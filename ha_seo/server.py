@@ -125,22 +125,6 @@ class Store:
             # Reports may belong to a different Google account after reconnecting.
             db.execute("DELETE FROM search_console_reports")
 
-    def get_backlinks(self, query):
-        store = self.server.store
-        try:
-            site_id = int(query.get("site_id", ["0"])[0])
-            if not 0 <= site_id < 2**63:
-                raise ValueError
-        except ValueError:
-            self.json(HTTPStatus.BAD_REQUEST, {"error": "Selecteer een geldige site."})
-            return
-        running = self.server.active_backlink_site == site_id
-        error = self.server.backlink_errors.get(site_id)
-        # Poll status without retransmitting a previously saved backlink report.
-        report = None if running or "status_only" in query or not site_id else store.backlink_report(site_id)
-        self.json(HTTPStatus.OK, {"configured": store.backlink_credentials() is not None, "running": running,
-                                  "last_error": error, "report": report})
-
     def get_search_console_report(self, site_id):
         with closing(self.connect()) as db:
             row = db.execute("SELECT report FROM search_console_reports WHERE site_id = ?", (site_id,)).fetchone()
@@ -346,6 +330,22 @@ class Handler(BaseHTTPRequestHandler):
             self.json(HTTPStatus.OK, self.security_report())
         else:
             self.json(HTTPStatus.NOT_FOUND, {"error": "Pagina niet gevonden."})
+
+    def get_backlinks(self, query):
+        store = self.server.store
+        try:
+            site_id = int(query.get("site_id", ["0"])[0])
+            if not 0 <= site_id < 2**63:
+                raise ValueError
+        except ValueError:
+            self.json(HTTPStatus.BAD_REQUEST, {"error": "Selecteer een geldige site."})
+            return
+        running = self.server.active_backlink_site == site_id
+        error = self.server.backlink_errors.get(site_id)
+        # Poll status without retransmitting a previously saved backlink report.
+        report = None if running or "status_only" in query or not site_id else store.backlink_report(site_id)
+        self.json(HTTPStatus.OK, {"configured": store.backlink_credentials() is not None, "running": running,
+                                  "last_error": error, "report": report})
 
     def get_search_console(self, query):
         store = self.server.store

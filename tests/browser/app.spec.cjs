@@ -14,7 +14,7 @@ test("site aanmaken en terugvinden na herladen", async ({page}, testInfo) => {
   await page.getByLabel("Naam", {exact: true}).fill(name);
   await page.getByLabel("Pagina-URL of domein").fill("https://" + testInfo.project.name + ".example.org/");
   await page.getByRole("button", {name: "Site opslaan"}).click();
-  await expect(page.getByRole("status")).toHaveText("Site opgeslagen.");
+  await expect(page.locator("#notice")).toHaveText("Site opgeslagen.");
   await page.reload();
   const picker = page.getByLabel("Website", {exact: true});
   await expect(picker.locator("option:checked")).toHaveText(name);
@@ -58,7 +58,7 @@ test("zoekwoorden en backlinks importeren en Security Center openen", async ({pa
       name: "rapport.csv", mimeType: "text/csv", buffer: Buffer.from(csv),
     });
     await page.getByRole("button", {name: "Importeer gegevens"}).click();
-    await expect(page.getByRole("status")).toHaveText("1 gegevensrijen opgeslagen.");
+    await expect(page.locator("#notice")).toHaveText("1 gegevensrijen opgeslagen.");
   }
 
   await page.getByText("CSV importeren", {exact: true}).click();
