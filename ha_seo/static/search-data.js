@@ -17,20 +17,25 @@ function dataFetchStatus(message, failed = false) {
   status.classList.toggle("error", failed);
 }
 const dataForm = byId("data-form");
+const csvFormat = byId("backlink-csv-format");
+const csvPicker = byId("csv-snapshot-source");
+const selectedCsvSources = new Map();
 const numberFormat = new Intl.NumberFormat("nl-NL", {maximumFractionDigits: 2});
 
 function showDataRows(snapshot, parent, kind) {
   const keyword = kind === "keywords";
   const live = snapshot.live;
+  const domains = kind === "domains";
+  const googleLinks = snapshot.rows.some((row) => row.last_crawled !== undefined);
   const tableWrapper = el("div", "", "data-table");
   const table = el("table", "");
   const thead = el("thead", "");
   const headings = el("tr", "");
-  const labels = keyword
+  const labels = domains ? ["Verwijzend domein", "Verwijzende hosts", "Autoriteit (0–100)", "PageRank-positie"] : keyword
     ? ["Zoekwoord", "Klikken", "Vertoningen", "CTR", "Positie", ...(live ? [] : ["Vorige positie"])]
     : ["Bron-URL", "Doel-URL", "Ankertekst", ...(live
       ? ["Rank", "Linktype", "Status", "Eerst gezien", "Laatst gezien", "Links op bronpagina"]
-      : ["In nieuwste export"])];
+      : [...(googleLinks ? ["Laatst gecrawld"] : []), "In nieuwste export"])];
   for (const label of labels) {
     const cell = el("th", label);
     cell.scope = "col";
@@ -42,7 +47,7 @@ function showDataRows(snapshot, parent, kind) {
   tableWrapper.append(table);
   const search = el("input", "");
   search.type = "search";
-  search.placeholder = keyword ? "Zoek een zoekwoord" : "Zoek bron, doel of ankertekst";
+  search.placeholder = domains ? "Zoek een verwijzend domein" : keyword ? "Zoek een zoekwoord" : "Zoek bron, doel of ankertekst";
   search.setAttribute("aria-label", search.placeholder);
   const total = el("p", "", "muted");
   const previous = el("button", "Vorige");
@@ -54,7 +59,7 @@ function showDataRows(snapshot, parent, kind) {
   function renderRows() {
     const query = search.value.trim().toLowerCase();
     const filtered = snapshot.rows.filter((row) => {
-      const content = keyword ? row.query : [row.source, row.target, row.anchor].join(" ");
+      const content = domains ? row.domain : keyword ? row.query : [row.source, row.target, row.anchor].join(" ");
       return content.toLowerCase().includes(query);
     });
     const first = page * 50;
@@ -62,15 +67,17 @@ function showDataRows(snapshot, parent, kind) {
     for (const item of filtered.slice(first, first + 50)) {
       const row = el("tr", "");
       const ctr = item.impressions ? numberFormat.format(100 * item.clicks / item.impressions) + "%" : "—";
-      const values = keyword
+      const values = domains
+        ? [item.domain, ...["hosts", "authority", "rank"].map((key) => gscValue(key, item[key]))]
+        : keyword
         ? [item.query, numberFormat.format(item.clicks), numberFormat.format(item.impressions), ctr,
           item.position == null ? "-" : numberFormat.format(item.position),
           ...(live ? [] : [item.previous_position == null ? "-" : numberFormat.format(item.previous_position)])]
-        : [item.source, item.target, item.anchor || "-", ...(live ? [
+        : [item.source, item.target || "-", item.anchor || "-", ...(live ? [
           item.rank ?? "-", item.dofollow == null ? "-" : item.dofollow ? "Follow" : "Nofollow",
           item.lost ? "Verloren" : item.broken ? "Kapotte doel-URL" : item.lost === false ? "Actief" : "-",
           item.first_seen?.slice(0, 10) || "-", item.last_seen?.slice(0, 10) || "-", item.count ?? "-",
-        ] : [item.new === undefined ? "-" : item.new ? "Nieuw" : "Al aanwezig"])];
+        ] : [...(googleLinks ? [item.last_crawled || "-"] : []), item.new === undefined ? "-" : item.new ? "Nieuw" : "Al aanwezig"])];
       for (const value of values) row.append(el("td", value));
       tbody.append(row);
     }
@@ -94,7 +101,7 @@ function renderSnapshot(snapshot, result, kind) {
   result.append(el("p", subtitle, "muted"));
   const cards = el("div", "", "audit-cards");
   const metricNames = keyword ? [["clicks", "Klikken"], ["impressions", "Vertoningen"]] :
-    [["backlinks", "Backlinks"], ["hosts", "Verwijzende hosts"], ["new", "Nieuw in export"], ["absent", "Ontbreekt in export"]];
+    [["backlinks", snapshot.rows.some((row) => row.last_crawled !== undefined) ? "Bronpagina’s" : "Backlinks"], ["hosts", "Verwijzende hosts"], ["new", "Nieuw in export"], ["absent", "Ontbreekt in export"]];
   for (const [key, name] of metricNames) {
     const card = el("div", "", "audit-stat");
     const value = snapshot.metrics[key];
@@ -114,6 +121,14 @@ function renderSnapshot(snapshot, result, kind) {
 function renderLiveData(report, result, kind) {
   if (!report) {
     result.append(el("p", "Voor deze site zijn nog geen API-gegevens opgehaald.", "muted"));
+    return;
+  }
+  if (report.source === "CrawlGraph") {
+    result.append(el("p", "CrawlGraph / Common Crawl · " + report.target + " · " + report.release +
+      " · " + dateLabel(report.date), "muted"));
+    result.append(el("p", numberFormat.format(report.rows.length) + " van " + numberFormat.format(report.total) +
+      " verwijzende domeinen in de index" + (report.limited ? " · gekozen maximum bereikt" : "") + ".", "muted"));
+    showDataRows({rows: report.rows, live: true}, result, "domains");
     return;
   }
   const keyword = kind === "keywords";
@@ -153,6 +168,25 @@ function renderLiveData(report, result, kind) {
   showDataRows({rows, live: true}, result, kind);
 }
 
+function refreshCsvForm(kind) {
+  const keyword = kind === "keywords";
+  const google = !keyword && csvFormat.value !== "generic";
+  csvFormat.hidden = csvFormat.disabled = keyword;
+  csvFormat.labels[0].hidden = keyword;
+  const source = byId("data-source");
+  source.hidden = source.disabled = google;
+  source.labels[0].hidden = google;
+  byId("data-hint").textContent = keyword ? "Gebruik de zoekopdrachten-CSV uit Google Search Console." :
+    google ? "Upload de gekozen export onder Links → Externe links exporteren. Maximaal 100.000 rijen en 24 MiB." :
+      "Kolommen: Source URL, Target URL en optioneel Anchor Text.";
+}
+
+csvFormat.onchange = () => refreshCsvForm(dataKind);
+csvPicker.onchange = () => {
+  selectedCsvSources.set(selectedId + ":" + dataKind, csvPicker.value);
+  refreshData();
+};
+
 async function refreshData() {
   clearTimeout(backlinkPoll);
   const request = ++dataRequest;
@@ -165,9 +199,8 @@ async function refreshData() {
   byId("backlinks-nav").setAttribute("aria-pressed", String(kind === "backlinks"));
   byId("data-live").setAttribute("aria-pressed", String(mode === "live"));
   byId("data-csv").setAttribute("aria-pressed", String(mode === "csv"));
-  byId("data-hint").textContent = kind === "keywords" ?
-    "Gebruik de zoekopdrachten-CSV uit Google Search Console met klikken, vertoningen en positie." :
-    "Kolommen: Source URL, Target URL en optioneel Anchor Text.";
+  refreshCsvForm(kind);
+  byId("csv-source-picker").hidden = true;
   byId("data-source").placeholder = kind === "keywords" ? "Google Search Console · Nederland" : "Naam van backlinkprovider";
   dataForm.querySelector('button[type="submit"]').disabled = !siteId;
   keywordFetch.hidden = backlinkFetch.hidden = connection.hidden = true;
@@ -178,10 +211,18 @@ async function refreshData() {
 
   try {
     if (mode === "csv") {
-      const {snapshot} = await api("data?kind=" + kind + "&site_id=" + siteId);
+      const source = selectedCsvSources.get(siteId + ":" + kind);
+      const path = "data?kind=" + kind + "&site_id=" + siteId;
+      let {snapshot, sources} = await api(path + (source ? "&source=" + encodeURIComponent(source) : ""));
+      if (!snapshot && source && sources.length) ({snapshot, sources} = await api(path));
       if (request !== dataRequest) return;
       result.replaceChildren();
-      if (snapshot) renderSnapshot(snapshot, result, kind);
+      csvPicker.replaceChildren(...sources.map((item) => new Option(item, item)));
+      byId("csv-source-picker").hidden = sources.length < 2;
+      if (snapshot) {
+        csvPicker.value = snapshot.source;
+        renderSnapshot(snapshot, result, kind);
+      }
       else result.append(el("p", "Importeer een CSV voor dit rapport.", "muted"));
       return;
     }
@@ -263,8 +304,7 @@ backlinkFetch.onsubmit = async (event) => {
   const button = backlinkFetch.querySelector('button[type="submit"]');
   backlinkBusy = button.disabled = true;
   try {
-    await api("backlinks", {action: "sync", site_id: selectedId, limit: Number(byId("backlink-limit").value),
-      status: byId("backlink-state").value});
+    await api("backlinks", {action: "sync", site_id: selectedId, limit: Number(byId("backlink-limit").value)});
     backlinkBusy = false;
     if (request === dataRequest) await refreshData();
   } catch (error) {
@@ -283,8 +323,10 @@ dataForm.onsubmit = async (event) => {
   event.preventDefault();
   const file = byId("data-file").files[0];
   const submit = dataForm.querySelector('button[type="submit"]');
-  if (!file || file.size > 512 * 1024) {
-    notify("Kies een CSV-bestand van maximaal 512 KiB.", true);
+  const google = dataKind === "backlinks" && csvFormat.value !== "generic";
+  const maximum = google ? 24 * 1024 * 1024 : 512 * 1024;
+  if (!file || file.size > maximum) {
+    notify("Kies een CSV-bestand van maximaal " + (google ? "24 MiB." : "512 KiB."), true);
     return;
   }
   const input = Object.fromEntries(new FormData(dataForm));
@@ -295,6 +337,7 @@ dataForm.onsubmit = async (event) => {
     const result = await api("data", {...input, site_id: siteId, kind, csv: await file.text()});
     byId("data-file").value = "";
     dataModes[kind] = "csv";
+    selectedCsvSources.set(siteId + ":" + kind, result.source);
     notify(result.rows + " gegevensrijen opgeslagen.");
     await refreshData();
   } catch (error) {

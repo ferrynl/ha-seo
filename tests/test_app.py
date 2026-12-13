@@ -97,7 +97,7 @@ class AppTest(unittest.TestCase):
 
         headers = {"Content-Type": "application/json", "X-HA-SEO": "1"}
         self.assertIn(b"SEO-overzicht", request("/")[1])
-        self.assertIn(b"Versie 0.5.0", request("/")[1])
+        self.assertIn(b"Versie 0.5.1", request("/")[1])
         site = {"name": "Voorbeeld", "url": URL}
         self.assertEqual(request("/api/sites", site)[0], 403)
         self.assertEqual(request("/api/sites", site, {**headers, "Sec-Fetch-Site": "cross-site"})[0], 403)
@@ -109,10 +109,10 @@ class AppTest(unittest.TestCase):
         backlinks_query = f"{backlinks_path}?site_id={site_id}"
         self.assertEqual(request(backlinks_query), (200, {"configured": False, "running": False,
                                                          "last_error": None, "report": None}))
-        backlink_account = {"action": "configure", "login": "fixture@example.com", "password": "fixture-password"}
+        backlink_account = {"action": "configure", "key": "cg_live_fixture_test_key"}
         self.assertEqual(request(backlinks_path, backlink_account, headers), (200, {"configured": True}))
-        self.assertNotIn("fixture-password", json.dumps(request(backlinks_query)))
-        sync_backlinks = {"action": "sync", "site_id": site_id, "limit": 1000, "status": "live"}
+        self.assertNotIn("cg_live_fixture_test_key", json.dumps(request(backlinks_query)))
+        sync_backlinks = {"action": "sync", "site_id": site_id, "limit": 1000}
         with patch("server.threading.Thread") as thread, patch("backlinks_provider.backlink_report",
                                                                return_value={"rows": []}):
             def start_backlinks():
@@ -207,6 +207,16 @@ class AppTest(unittest.TestCase):
         self.assertEqual(request("/api/data", data)[0], 403)
         self.assertEqual(request("/api/data", {**data, "date": "2026-02-31"}, headers)[0], 400)
         self.assertEqual(request("/api/data", data, headers)[0], 201)
+        links = {"site_id": site_id, "kind": "backlinks", "format": "google_latest", "date": "2026-12-12",
+                 "csv": "Links,Last crawled\nhttps://news.example.org/vermelding,2026-12-11\n"}
+        self.assertEqual(request("/api/data", links, headers)[0], 201)
+        links["format"] = "google_sample"
+        links["csv"] = "Links\nhttps://reviews.example.org/review\n"
+        self.assertEqual(request("/api/data", links, headers)[0], 201)
+        _, imported_links = request(f"/api/data?site_id={site_id}&kind=backlinks")
+        self.assertEqual(len(imported_links["sources"]), 2)
+        self.assertEqual(imported_links["snapshot"]["rows"][0]["target"], "")
+        self.assertEqual(imported_links["snapshot"]["rows"][0]["host"], "reviews.example.org")
         _, imported = request('/api/data?site_id=1&kind=keywords')
         self.assertEqual(imported["snapshot"]["rows"][0]["position"], 7.2)
         _, security = request("/api/security")

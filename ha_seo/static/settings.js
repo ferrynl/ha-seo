@@ -179,7 +179,6 @@ async function changeBacklinkSettings(data) {
 
 backlinkProviderForm.onsubmit = (event) => {
   event.preventDefault();
-  changeBacklinkSettings({action: "configure", login: byId("backlink-login").value,
-    password: byId("backlink-password").value});
+  changeBacklinkSettings({action: "configure", key: byId("backlink-key").value});
 };
 backlinkDisconnect.onclick = () => changeBacklinkSettings({action: "disconnect"});

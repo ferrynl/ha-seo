@@ -23,11 +23,11 @@ import search_console
 from audit_report import compare_findings
 from fetcher import normalize_url
 from security_center import export_report
-from search_data import import_rows, present_snapshot
+from search_data import GOOGLE_LINK_EXPORTS, import_rows, present_snapshot
 from site_audit import DEFAULT_PAGE_LIMIT, PAGE_LIMITS
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 STATIC = {"/": "index.html", "/app.js": "app.js", "/search-data.js": "search-data.js", "/style.css": "style.css",
           "/search-console.js": "search-console.js", "/settings.js": "settings.js"}
 AUDIT_SLOT = threading.Lock()
@@ -139,7 +139,8 @@ class Store:
     def backlink_credentials(self):
         with closing(self.connect()) as db:
             row = db.execute("SELECT credentials FROM backlink_provider_account WHERE id = 1").fetchone()
-            return json.loads(row["credentials"]) if row else None
+            credentials = json.loads(row["credentials"]) if row else {}
+            return credentials if "key" in credentials else None
 
     def set_backlink_credentials(self, credentials):
         with closing(self.connect()) as db, db:
@@ -170,15 +171,23 @@ class Store:
                 SELECT id FROM seo_snapshots WHERE site_id = ? AND kind = ? ORDER BY date DESC, id DESC LIMIT 10
             )""", (site_id, kind, site_id, kind))
 
-    def snapshots(self, site_id, kind):
+    def snapshot_sources(self, site_id, kind):
+        with closing(self.connect()) as db:
+            return [row[0] for row in db.execute(
+                "SELECT DISTINCT source FROM seo_snapshots WHERE site_id = ? AND kind = ? ORDER BY source",
+                (site_id, kind))]
+
+    def snapshots(self, site_id, kind, source=None):
         with closing(self.connect()) as db:
             rows = db.execute("""SELECT source, date, rows FROM seo_snapshots
-                WHERE site_id = ? AND kind = ? ORDER BY date DESC, id DESC LIMIT 10""",
-                (site_id, kind)).fetchall()
+                WHERE site_id = ? AND kind = ? AND
+                source = COALESCE(?, (SELECT source FROM seo_snapshots WHERE site_id = ? AND kind = ?
+                                     ORDER BY date DESC, id DESC LIMIT 1))
+                ORDER BY date DESC, id DESC LIMIT 2""", (site_id, kind, source, site_id, kind)).fetchall()
         if not rows:
             return None
         current = dict(rows[0])
-        previous = next((dict(row) for row in rows[1:] if row["source"] == current["source"]), None)
+        previous = dict(rows[1]) if len(rows) > 1 else None
         current["rows"] = json.loads(current["rows"])
         if previous:
             previous["rows"] = json.loads(previous["rows"])
@@ -390,7 +399,10 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self.json(HTTPStatus.BAD_REQUEST, {"error": "Selecteer een site en een rapport."})
             return
-        self.json(HTTPStatus.OK, {"snapshot": self.server.store.snapshots(site_id, kind)})
+        store = self.server.store
+        source = query.get("source", [None])[0]
+        self.json(HTTPStatus.OK, {"snapshot": store.snapshots(site_id, kind, source),
+                                  "sources": store.snapshot_sources(site_id, kind)})
 
     def read_payload(self, limit=8192):
         content_length = int(self.headers.get("Content-Length", "0"))
@@ -408,7 +420,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             path = urlsplit(self.path).path
-            data = self.read_payload(2 * 1024 * 1024) if path == "/api/data" else self.read_payload()
+            data = self.read_payload(48 * 1024 * 1024) if path == "/api/data" else self.read_payload()
             if path == "/api/data":
                 self.create_snapshot(data)
             elif path == "/api/backlinks":
@@ -442,17 +454,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         if action != "sync":
             raise ValueError("Kies een geldige backlinkactie.")
-        site_id, limit, status = (data.get(key) for key in ("site_id", "limit", "status"))
+        site_id, limit = data.get("site_id"), data.get("limit")
         if type(site_id) is not int or not 1 <= site_id < 2**63:
             raise ValueError("Kies een opgeslagen site.")
-        if type(limit) is not int or limit not in backlinks_provider.LIMITS or status not in backlinks_provider.STATUSES:
-            raise ValueError("Kies een geldig maximum en een geldige linkstatus.")
+        if type(limit) is not int or limit not in backlinks_provider.LIMITS:
+            raise ValueError("Kies een geldig maximum aantal domeinen.")
         site_url = store.audit_url(site_id)
         if not site_url:
             raise ValueError("Site niet gevonden.")
         credentials = store.backlink_credentials()
         if not credentials:
-            raise ValueError("Stel DataForSEO eerst in onder Instellingen.")
+            raise ValueError("Stel CrawlGraph eerst in onder Instellingen.")
         if not BACKLINK_SLOT.acquire(blocking=False):
             self.json(HTTPStatus.CONFLICT, {"error": "Er loopt al een backlinkaanvraag."})
             return
@@ -460,7 +472,7 @@ class Handler(BaseHTTPRequestHandler):
         self.server.active_backlink_site = site_id
         self.server.backlink_errors.pop(site_id, None)
         try:
-            threading.Thread(target=self.complete_backlinks, args=(credentials, site_id, site_url, limit, status),
+            threading.Thread(target=self.complete_backlinks, args=(credentials, site_id, site_url, limit),
                              daemon=True).start()
         except RuntimeError:
             self.server.active_backlink_site = None
@@ -469,10 +481,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.json(HTTPStatus.ACCEPTED, {"running": True})
 
-    def complete_backlinks(self, credentials, site_id, site_url, limit, status):
+    def complete_backlinks(self, credentials, site_id, site_url, limit):
         server = self.server
         try:
-            report = backlinks_provider.backlink_report(credentials, site_url, limit, status)
+            report = backlinks_provider.backlink_report(credentials, site_url, limit)
             server.store.save_backlink_report(site_id, report)
         except backlinks_provider.BacklinksError as error:
             server.backlink_errors[site_id] = str(error)
@@ -556,21 +568,27 @@ class Handler(BaseHTTPRequestHandler):
         site_id, kind, source, day = (data.get(key) for key in ("site_id", "kind", "source", "date"))
         if type(site_id) is not int or not 1 <= site_id < 2**63 or kind not in ("keywords", "backlinks"):
             raise ValueError("Selecteer een site en een rapport.")
+        csv_format = data.get("format", "generic")
+        if csv_format != "generic":
+            if kind != "backlinks" or not isinstance(csv_format, str) or csv_format not in GOOGLE_LINK_EXPORTS:
+                raise ValueError("Kies een geldig CSV-formaat.")
+            source = GOOGLE_LINK_EXPORTS[csv_format]
         if not isinstance(source, str) or not 1 <= len(source.strip()) <= 80:
             raise ValueError("Geef de bron van de export op.")
         if not isinstance(day, str) or len(day) != 10 or date.fromisoformat(day).isoformat() != day:
             raise ValueError("Vul een geldige einddatum van de export in.")
         content = data.get("csv")
-        if not isinstance(content, str) or len(content.encode("utf-8")) > 512 * 1024:
-            raise ValueError("Kies een CSV-bestand van maximaal 512 KiB.")
+        size = 512 * 1024 if csv_format == "generic" else 24 * 1024 * 1024
+        if not isinstance(content, str) or len(content.encode("utf-8")) > size:
+            raise ValueError("Kies een CSV-bestand van maximaal " + ("512 KiB." if csv_format == "generic" else "24 MiB."))
         store = self.server.store
         url = store.audit_url(site_id)
         if url is None:
             self.json(HTTPStatus.NOT_FOUND, {"error": "Site niet gevonden."})
             return
-        rows = import_rows(kind, content, url)
+        rows = import_rows(kind, content, url, csv_format)
         store.save_snapshot(site_id, kind, source.strip(), day, rows)
-        self.json(HTTPStatus.CREATED, {"rows": len(rows)})
+        self.json(HTTPStatus.CREATED, {"rows": len(rows), "source": source.strip()})
 
     def create_site(self, data):
         name = data.get("name")
