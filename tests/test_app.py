@@ -97,7 +97,7 @@ class AppTest(unittest.TestCase):
 
         headers = {"Content-Type": "application/json", "X-HA-SEO": "1"}
         self.assertIn(b"SEO-overzicht", request("/")[1])
-        self.assertIn(b"Versie 0.4.1", request("/")[1])
+        self.assertIn(b"Versie 0.5.0", request("/")[1])
         site = {"name": "Voorbeeld", "url": URL}
         self.assertEqual(request("/api/sites", site)[0], 403)
         self.assertEqual(request("/api/sites", site, {**headers, "Sec-Fetch-Site": "cross-site"})[0], 403)

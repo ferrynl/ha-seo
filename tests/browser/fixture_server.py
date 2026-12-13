@@ -52,11 +52,24 @@ def google_fixture(host, path, *, token=None, data=None, json_body=None):
     return {"rows": [row]}
 
 
+def backlinks_fixture(credentials, endpoint, query):
+    assert credentials == {"login": "fixture@example.com", "password": "fixture-password"}
+    assert query["target"] == "example.com"
+    if endpoint == "summary":
+        return {"backlinks": 12, "referring_domains": 3, "rank": 20}
+    assert endpoint == "backlinks" and query["offset"] == 0
+    return {"total_count": 1, "items": [{
+        "url_from": "https://news.example.org/vermelding", "url_to": URL, "anchor": "Testlink",
+        "domain_from": "news.example.org", "rank": 12, "dofollow": True, "is_lost": False,
+    }]}
+
+
 def main():
     with tempfile.TemporaryDirectory() as directory:
         store = Store(Path(directory) / "sites.db")
         store.add("Voorbeeldwinkel", URL)
-        with patch("server.run_audit", audit_fixture), patch("search_console.request_google", google_fixture):
+        with (patch("server.run_audit", audit_fixture), patch("search_console.request_google", google_fixture),
+              patch("backlinks_provider.request_data", backlinks_fixture)):
             with Server(("127.0.0.1", 8099), store, "127.0.0.1", True) as server:
                 server.serve_forever()
 

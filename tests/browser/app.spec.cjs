@@ -8,7 +8,7 @@ async function openSection(page, name) {
 
 test("site aanmaken en terugvinden na herladen", async ({page}, testInfo) => {
   await page.goto("/");
-  await expect(page.getByText("Versie 0.4.1", {exact: true})).toBeVisible();
+  await expect(page.getByText("Versie 0.5.0", {exact: true})).toBeVisible();
   await openSection(page, "Instellingen");
   const name = "Testwinkel " + testInfo.project.name;
   await page.getByLabel("Naam", {exact: true}).fill(name);
@@ -88,9 +88,14 @@ test("Search Console koppelen, ophalen en terugvinden na herladen", async ({page
   await page.getByRole("button", {name: "Koppeling voorbereiden"}).click();
   await page.getByRole("button", {name: "Inloggen bij Google"}).click();
   await expect(page.getByText("Google-account gekoppeld met leestoegang.")).toBeVisible();
+  await openSection(page, "Zoekwoorden & backlinks");
+  await page.getByRole("button", {name: "Google-properties laden"}).click();
+  await expect(page.locator("#keyword-fetch").getByLabel("Google-property", {exact: true})).toHaveValue("sc-domain:example.com");
+  await page.getByRole("button", {name: "Zoekwoorden ophalen"}).click();
+  await expect(page.getByRole("cell", {name: "wc papier", exact: true})).toBeVisible();
   await openSection(page, "Google Search Console");
   await page.getByRole("button", {name: "Properties laden"}).click();
-  await expect(page.getByLabel("Google-property")).toHaveValue("sc-domain:example.com");
+  await expect(page.locator("#gsc-sync").getByLabel("Google-property")).toHaveValue("sc-domain:example.com");
   await page.getByLabel("Periode", {exact: true}).selectOption("7");
   await page.getByRole("button", {name: "Gegevens ophalen"}).click();
   await expect(page.getByRole("cell", {name: "wc papier", exact: true})).toBeVisible();
@@ -105,4 +110,24 @@ test("Search Console koppelen, ophalen en terugvinden na herladen", async ({page
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", {name: "Google-account ontkoppelen"}).click();
   await expect(page.getByLabel("Client-ID")).toBeVisible();
+});
+
+test("backlinks via DataForSEO ophalen en na herladen bekijken", async ({page}) => {
+  await page.goto("/");
+  await openSection(page, "Instellingen");
+  await page.getByLabel("DataForSEO API-login").fill("fixture@example.com");
+  await page.getByLabel("DataForSEO API-wachtwoord").fill("fixture-password");
+  await page.getByRole("button", {name: "API-gegevens opslaan"}).click();
+  await expect(page.getByText("API-gegevens opgeslagen.", {exact: true})).toBeVisible();
+  await openSection(page, "Zoekwoorden & backlinks");
+  await page.getByRole("button", {name: "Backlinks", exact: true}).click();
+  await page.getByRole("button", {name: "Backlinks ophalen"}).click();
+  await expect(page.getByRole("cell", {name: "Testlink", exact: true})).toBeVisible();
+  await page.reload();
+  await openSection(page, "Zoekwoorden & backlinks");
+  await page.getByRole("button", {name: "Backlinks", exact: true}).click();
+  await expect(page.getByRole("cell", {name: "Testlink", exact: true})).toBeVisible();
+  await openSection(page, "Instellingen");
+  await page.getByRole("button", {name: "API-gegevens verwijderen"}).click();
+  await expect(page.getByRole("button", {name: "API-gegevens verwijderen"})).toBeHidden();
 });

@@ -201,3 +201,9 @@ input { padding: 8px; min-width: 0; border: 1px solid var(--line); border-radius
 .gsc-chart select { margin: 8px 0; font: inherit; max-width: 100%; color: var(--ink); background: var(--surface);
   border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; }
 .gsc-chart canvas { display: block; width: 100%; height: auto; }
+
+.data-sync { max-width: 440px; }
+.data-sync select { min-width: 0; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+  padding: 8px; border-radius: 6px; font: inherit; }
+#data-fetch-status:not(:empty), #backlink-provider-status:not(:empty) { margin-top: 8px; }
+#data-fetch-status.error { color: var(--danger); }

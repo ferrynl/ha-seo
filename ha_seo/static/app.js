@@ -421,7 +421,10 @@ async function showSection(mode) {
   byId("page-title").textContent = sections[mode];
   byId("page-title").focus();
   refreshSection();
-  if (mode === "settings") refreshGoogleSettings();
+  if (mode === "settings") {
+    refreshGoogleSettings();
+    refreshBacklinkSettings();
+  }
   if (mode !== "security") return;
 
   const summary = byId("security-summary");
